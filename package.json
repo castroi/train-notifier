@@ -15,13 +15,12 @@
     "start": "node src/app.ts"
   },
   "dependencies": {
-    "node-cron": "^4.0.0",
+    "croner": "^11.0.1",
     "yaml": "^2.7.0"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.0",
     "@types/node": "^22.0.0",
-    "@types/node-cron": "^3.0.11",
     "typescript": "^5.7.0"
   }
 }
