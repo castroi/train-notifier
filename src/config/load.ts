@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import cron from 'node-cron';
+import { Cron } from 'croner';
 import { parse } from 'yaml';
 import { isKnownStation } from '../rail/stations.ts';
 import type { Config, TimeWindow } from './types.ts';
@@ -79,7 +79,7 @@ export function validateConfig(cfg: Config): void {
     }
     scheduleIds.add(schedule.id);
 
-    if (!cron.validate(schedule.cron)) {
+    if (!isValidCron(schedule.cron)) {
       throw new Error(
         `Config validation failed: schedule "${schedule.id}" has an invalid cron expression "${schedule.cron}"`,
       );
@@ -127,4 +127,13 @@ export function loadConfig(path: string = process.env.CONFIG_PATH ?? './config.y
   const cfg = parse(raw) as Config;
   validateConfig(cfg);
   return cfg;
+}
+
+function isValidCron(pattern: string): boolean {
+  try {
+    new Cron(pattern, { paused: true, mode: '5-or-6-parts' }).stop();
+    return true;
+  } catch {
+    return false;
+  }
 }
