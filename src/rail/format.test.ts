@@ -442,3 +442,79 @@ describe('extractTrains', () => {
     assert.equal(t[0].dayNote, 'tomorrow');
   });
 });
+
+describe('extractTrains — untrusted rail values', () => {
+  const NOW = new Date('2026-06-22T00:00:00+03:00').getTime();
+
+  function only(result: RailApiGetRoutesResult) {
+    const out = extractTrains(result, 5, NOW);
+    assert.equal(out.length, 1);
+    return out[0]!;
+  }
+
+  const DEP = '2026-06-22T07:30:00+03:00';
+
+  it('a train whose departure time cannot be parsed is dropped', () => {
+    for (const bad of ['07:30:00', '\u202e\u0007XYZ', '']) {
+      assert.equal(extractTrains(makeResult({ departureTime: bad }), 5, NOW).length, 0, bad);
+    }
+    const obj = makeResult({});
+    (obj.result.travels[0] as { departureTime: unknown }).departureTime = { evil: true };
+    assert.equal(extractTrains(obj, 5, NOW).length, 0);
+  });
+
+  it('a non-date arrival keeps a valid leading HH:MM', () => {
+    const t = only(makeResult({ departureTime: DEP, arrivalTime: '08:15:00' }));
+    assert.equal(t.arriveHHMM, '08:15');
+  });
+
+  it('a garbage arrival becomes "--:--", never echoed', () => {
+    for (const bad of ['\u202e\u0007XYZ', '99:99']) {
+      const t = only(makeResult({ departureTime: DEP, arrivalTime: bad }));
+      assert.equal(t.arriveHHMM, '--:--', bad);
+      assert.doesNotMatch(formatTrainLine(t), /XYZ|\u202e|99:99/);
+    }
+    const obj = makeResult({ departureTime: DEP });
+    (obj.result.travels[0] as { arrivalTime: unknown }).arrivalTime = 12;
+    assert.equal(only(obj).arriveHHMM, '--:--');
+  });
+
+  it('a non-numeric delay is treated as on time', () => {
+    const t = only(
+      makeResult({
+        departureTime: '2026-06-22T07:30:00+03:00',
+        trainPosition: { calcDiffMinutes: 'x'.repeat(500) },
+      }),
+    );
+    assert.equal(t.delayMin, 0);
+    assert.match(formatTrainLine(t), /· on time/);
+  });
+
+  it('a huge delay is clamped and a fractional one rounded', () => {
+    const big = only(
+      makeResult({ departureTime: '2026-06-22T07:30:00+03:00', calcDiffMinutes: 1e9 }),
+    );
+    assert.equal(big.delayMin, 999);
+    const frac = only(
+      makeResult({ departureTime: '2026-06-22T07:30:00+03:00', calcDiffMinutes: 4.6 }),
+    );
+    assert.equal(frac.delayMin, 5);
+  });
+
+  it('a bogus platform is omitted from the line', () => {
+    for (const bad of [-1, 2.5, 1000, Number.NaN]) {
+      const t = only(
+        makeResult({
+          departureTime: '2026-06-22T07:30:00+03:00',
+          originPlatform: bad,
+          calcDiffMinutes: 0,
+        }),
+      );
+      assert.equal(t.platform, 0, String(bad));
+      assert.doesNotMatch(formatTrainLine(t), /plat/);
+    }
+    const str = makeResult({ departureTime: '2026-06-22T07:30:00+03:00', calcDiffMinutes: 0 });
+    (str.result.travels[0]!.trains[0] as { originPlatform: unknown }).originPlatform = '3; drop';
+    assert.equal(extractTrains(str, 5, NOW)[0]!.platform, 0);
+  });
+});

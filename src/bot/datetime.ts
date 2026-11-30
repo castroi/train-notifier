@@ -86,6 +86,15 @@ function jerusalemWallClockToDate(y: number, m: number, d: number, hh: number, m
   return new Date(guess - jerusalemOffsetMs(guess));
 }
 
+/** Accepted range for an explicit D/M/YYYY year. */
+const MIN_YEAR = 2000;
+const MAX_YEAR = 2099;
+
+/** Days in a calendar month (m is 1-based), leap years included. */
+function daysInMonth(y: number, m: number): number {
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+
 /** Resolve a date token to a slot, or null if it is not an accepted date form. */
 export function resolveDate(token: string, now: Date): DateSlot | null {
   const t = normalize(token);
@@ -94,13 +103,22 @@ export function resolveDate(token: string, now: Date): DateSlot | null {
   if (TOMORROW_WORDS.has(t)) {
     return { kind: 'date', ...jerusalemYMD(new Date(now.getTime() + 86_400_000)) };
   }
-  // D/M or D/M/YYYY — year defaults to the current Jerusalem year.
+  // D/M or D/M/YYYY. Without a year, the next occurrence: the current
+  // Jerusalem year, or next year once that day has passed (1/1 in December).
   const m = t.match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?$/);
   if (m) {
     const d = Number(m[1]);
     const mon = Number(m[2]);
-    const y = m[3] ? Number(m[3]) : jerusalemYMD(now).y;
-    if (mon < 1 || mon > 12 || d < 1 || d > 31) return null;
+    const today = jerusalemYMD(now);
+    let y = m[3] ? Number(m[3]) : today.y;
+    if (!m[3] && (mon < today.m || (mon === today.m && d < today.d))) y += 1;
+    // Years outside the timetable's range are rejected (Date.UTC maps 0–99 to
+    // 19xx). 29/2 in a non-leap year means the next day, 1 March; any other
+    // impossible date (31/2, 31/4) is rejected rather than rolled into the
+    // next month.
+    if (y < MIN_YEAR || y > MAX_YEAR) return null;
+    if (mon === 2 && d === 29 && daysInMonth(y, 2) === 28) return { kind: 'date', y, m: 3, d: 1 };
+    if (mon < 1 || mon > 12 || d < 1 || d > daysInMonth(y, mon)) return null;
     return { kind: 'date', y, m: mon, d };
   }
   return null;
