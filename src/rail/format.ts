@@ -11,10 +11,16 @@ export interface TrainSummary {
   departEpoch: number;
 }
 
-function toJerusalemHHMM(timeStr: string): string {
+/** Shown in place of a time the rail API sent in an unusable form. */
+const UNKNOWN_TIME = '--:--';
+
+function toJerusalemHHMM(timeStr: unknown): string {
+  if (typeof timeStr !== 'string') return UNKNOWN_TIME;
   const date = new Date(timeStr);
   if (Number.isNaN(date.getTime())) {
-    return timeStr.slice(0, 5);
+    // Accept a bare "HH:MM…" clock; never echo arbitrary upstream text.
+    const hm = timeStr.match(/^([01]\d|2[0-3]):([0-5]\d)/);
+    return hm ? `${hm[1]}:${hm[2]}` : UNKNOWN_TIME;
   }
   return new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Jerusalem',
@@ -49,6 +55,22 @@ function dayNoteFor(departMs: number, nowMs: number): string {
     day: '2-digit',
     month: '2-digit',
   }).format(new Date(departMs));
+}
+
+/**
+ * Delay minutes from the rail API, or 0 when missing or not a sane number.
+ * Bounded so a bogus value cannot produce a huge or odd "+N min" line.
+ */
+function safeDelay(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
+  return Math.min(Math.max(Math.round(value), -999), 999);
+}
+
+/** Platform number from the rail API, or 0 (omitted) when not a small positive integer. */
+function safePlatform(value: unknown): number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 && value < 100
+    ? value
+    : 0;
 }
 
 /** Trains whose (delay-adjusted) departure is older than this are treated as past. */
@@ -91,8 +113,11 @@ export function extractTrains(
     if (!firstTrain) continue;
 
     const pos = firstTrain.trainPosition;
-    const delayMin = pos?.calcDiffMinutes ?? 0;
+    const delayMin = safeDelay(pos?.calcDiffMinutes);
     const departMs = new Date(travel.departureTime).getTime();
+    // No usable departure time → we cannot tell when (or on which day) the
+    // train leaves, so it is dropped rather than shown as "--:--" forever.
+    if (!Number.isFinite(departMs)) continue;
 
     // Locate the boarding station and the train's current position on the route.
     // Routes are acyclic, so first-occurrence `indexOf` uniquely orders the stops.
@@ -114,7 +139,7 @@ export function extractTrains(
       departHHMM: toJerusalemHHMM(travel.departureTime),
       arriveHHMM: toJerusalemHHMM(travel.arrivalTime),
       delayMin,
-      platform: firstTrain.originPlatform,
+      platform: safePlatform(firstTrain.originPlatform),
       dayNote: dayNoteFor(departMs, nowMs),
       departEpoch: departMs,
     });
@@ -134,11 +159,12 @@ export function summarizeAll(result: RailApiGetRoutesResult, refMs: number): Tra
     const firstTrain: Train | undefined = travel.trains[0];
     if (!firstTrain) continue;
     const departMs = new Date(travel.departureTime).getTime();
+    if (!Number.isFinite(departMs)) continue; // same rule as extractTrains
     summaries.push({
       departHHMM: toJerusalemHHMM(travel.departureTime),
       arriveHHMM: toJerusalemHHMM(travel.arrivalTime),
-      delayMin: firstTrain.trainPosition?.calcDiffMinutes ?? 0,
-      platform: firstTrain.originPlatform,
+      delayMin: safeDelay(firstTrain.trainPosition?.calcDiffMinutes),
+      platform: safePlatform(firstTrain.originPlatform),
       dayNote: dayNoteFor(departMs, refMs),
       departEpoch: departMs,
     });

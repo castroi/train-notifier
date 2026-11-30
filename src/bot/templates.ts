@@ -194,7 +194,11 @@ export function wizardNoRoute(): string {
   return 'I don\'t have a route in mind — send one like "Afula to Akko" first.';
 }
 
-/** "Today 22 Jun" for the current Jerusalem day, else e.g. "Tue 23 Jun". */
+/**
+ * "Today 22 Jun" for the current Jerusalem day, else e.g. "Tue 23 Jun". The
+ * year is added when it is not the current one ("Fri 1 Jan 2027"), so a date
+ * that rolled to next year is visible as such.
+ */
 function dayLabel(when: Date, now: Date): string {
   const dayMon = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Jerusalem',
@@ -206,7 +210,9 @@ function dayLabel(when: Date, now: Date): string {
     timeZone: 'Asia/Jerusalem',
     weekday: 'short',
   }).format(when);
-  return `${weekday} ${dayMon}`;
+  const year = jerusalemDateStr(when).slice(0, 4);
+  const yearPart = year === jerusalemDateStr(now).slice(0, 4) ? '' : ` ${year}`;
+  return `${weekday} ${dayMon}${yearPart}`;
 }
 
 /**

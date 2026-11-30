@@ -173,3 +173,16 @@ describe('pickNoService', () => {
     assert.equal(out, `No trains on Sat 20 Jun for Haifa → Afula.\n\n${resultsNudge()}`);
   });
 });
+
+describe('wizardHeader — year', () => {
+  it('shows the year when the date is not in the current year', () => {
+    // 1 Jan 2027 00:00 Jerusalem (UTC+2) = 31 Dec 2026 22:00Z; NOW is June 2026.
+    const jan1 = new Date('2026-12-31T22:00:00Z');
+    assert.equal(wizardHeader('Afula → Akko', jan1, NOW, false), 'Afula → Akko · Fri 1 Jan 2027:');
+  });
+
+  it('omits the year within the current year', () => {
+    const dec31 = new Date('2026-12-31T10:00:00Z');
+    assert.equal(wizardHeader('Afula → Akko', dec31, NOW, false), 'Afula → Akko · Thu 31 Dec:');
+  });
+});

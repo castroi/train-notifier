@@ -206,3 +206,66 @@ describe('day picks', () => {
     assert.equal(out.getTime(), Date.UTC(2026, 10, 30, 22, 0, 0));
   });
 });
+
+describe('resolveDate — calendar validation', () => {
+  it('rejects days that do not exist in the month', () => {
+    assert.equal(resolveDate('31/2', NOW), null);
+    assert.equal(resolveDate('31/4', NOW), null);
+  });
+
+  it('accepts the last real day of each month, leap years included', () => {
+    assert.deepEqual(resolveDate('28/2/2027', NOW), { kind: 'date', y: 2027, m: 2, d: 28 });
+    assert.deepEqual(resolveDate('29/2/2028', NOW), { kind: 'date', y: 2028, m: 2, d: 29 });
+    assert.deepEqual(resolveDate('30/4', NOW), { kind: 'date', y: 2027, m: 4, d: 30 });
+    assert.deepEqual(resolveDate('31/12', NOW), { kind: 'date', y: 2026, m: 12, d: 31 });
+  });
+
+  it('29/2 in a non-leap year means the next day, 1 March', () => {
+    assert.deepEqual(resolveDate('29/2/2027', NOW), { kind: 'date', y: 2027, m: 3, d: 1 });
+  });
+
+  it('rejects years outside 2000–2099', () => {
+    assert.equal(resolveDate('1/1/0000', NOW), null);
+    assert.equal(resolveDate('1/1/1999', NOW), null);
+    assert.equal(resolveDate('31/12/9999', NOW), null);
+    assert.deepEqual(resolveDate('1/1/2027', NOW), { kind: 'date', y: 2027, m: 1, d: 1 });
+  });
+});
+
+describe('resolveDate — a past D/M means next year', () => {
+  // NOW is 22 Jun 2026.
+  it('a day earlier this year rolls to next year', () => {
+    assert.deepEqual(resolveDate('1/1', NOW), { kind: 'date', y: 2027, m: 1, d: 1 });
+    assert.deepEqual(resolveDate('21/6', NOW), { kind: 'date', y: 2027, m: 6, d: 21 });
+  });
+
+  it('today and later days stay in the current year', () => {
+    assert.deepEqual(resolveDate('22/6', NOW), { kind: 'date', y: 2026, m: 6, d: 22 });
+    assert.deepEqual(resolveDate('23/6', NOW), { kind: 'date', y: 2026, m: 6, d: 23 });
+  });
+
+  it('works across the year end (1/1 asked in December)', () => {
+    const dec30 = new Date(Date.UTC(2026, 11, 30, 10, 0, 0)); // 30 Dec 2026, 12:00 IST
+    assert.deepEqual(resolveDate('1/1', dec30), { kind: 'date', y: 2027, m: 1, d: 1 });
+    assert.deepEqual(resolveDate('31/12', dec30), { kind: 'date', y: 2026, m: 12, d: 31 });
+  });
+
+  it('checks 29/2 against the year it lands in', () => {
+    const jun2027 = new Date(Date.UTC(2027, 5, 1, 9, 0, 0));
+    assert.deepEqual(resolveDate('29/2', jun2027), { kind: 'date', y: 2028, m: 2, d: 29 });
+    // Lands in 2027 (not a leap year) → the next day, 1 Mar 2027.
+    assert.deepEqual(resolveDate('29/2', NOW), { kind: 'date', y: 2027, m: 3, d: 1 });
+  });
+
+  it('"today" is the Jerusalem day even when UTC is still on the previous day', () => {
+    // 30 Nov 2026 22:30Z = 1 Dec 00:30 in Jerusalem (UTC+2).
+    const late = new Date(Date.UTC(2026, 10, 30, 22, 30, 0));
+    assert.deepEqual(resolveDate('1/12', late), { kind: 'date', y: 2026, m: 12, d: 1 });
+    assert.deepEqual(resolveDate('30/11', late), { kind: 'date', y: 2027, m: 11, d: 30 });
+    assert.deepEqual(resolveDate('today', late), { kind: 'date', y: 2026, m: 12, d: 1 });
+  });
+
+  it('an explicit year is used as given', () => {
+    assert.deepEqual(resolveDate('1/1/2026', NOW), { kind: 'date', y: 2026, m: 1, d: 1 });
+  });
+});
