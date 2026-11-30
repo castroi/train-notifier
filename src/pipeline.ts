@@ -8,9 +8,9 @@
  */
 
 import type { ConversationStore } from './bot/conversation.ts';
-import { type DayPick, resolveDate, resolveTime } from './bot/datetime.ts';
+import { combine, type DayPick, resolveDate, resolveTime } from './bot/datetime.ts';
 import { normalize } from './bot/normalize.ts';
-import { parseInput, resolveEager } from './bot/parse.ts';
+import { parseInput, parseSavedPick, resolveEager } from './bot/parse.ts';
 import {
   customNoTrains,
   eagerGreeting,
@@ -50,6 +50,12 @@ import type { IncomingMessage } from './signal/types.ts';
 
 /** Custom on-demand routes always return 5 upcoming trains (spec §1). */
 const CUSTOM_ROUTE_COUNT = 5;
+
+/**
+ * Most lines in a day-pick reply. A real day is ~60–100 trains; this only bounds
+ * a broken or hostile rail response so it cannot build a huge Signal message.
+ */
+const MAX_PICK_LINES = 150;
 
 /** Keywords that enter custom-route mode when no flow is pending (spec §7: "0"). */
 const CUSTOM_ENTRY = new Set(['0', 'other']);
@@ -226,13 +232,17 @@ export function pickMessage(
   }
 
   if (chosen.length === 0) {
-    const later = timetable.find((t) => t.dayNote !== '' && Number.isFinite(t.departEpoch));
+    // The next service is strictly after the requested day (never an earlier one).
+    const later = timetable.find(
+      (t) => t.dayNote !== '' && Number.isFinite(t.departEpoch) && t.departEpoch > day.getTime(),
+    );
     const next = later
       ? { line: formatCompactLine(later, nowMs), day: new Date(later.departEpoch) }
       : undefined;
     return pickNoService(label, day, now, next);
   }
-  const lines = chosen.map((t) => formatCompactLine(t, nowMs));
+  const lines = chosen.slice(0, MAX_PICK_LINES).map((t) => formatCompactLine(t, nowMs));
+  if (chosen.length > MAX_PICK_LINES) lines.push(`…and ${chosen.length - MAX_PICK_LINES} more`);
   return pickReport(label, pick, lines, day, now, isToday);
 }
 
@@ -284,6 +294,9 @@ export async function handleMessage(
   // and the matcher runs Levenshtein × all stations synchronously on the event
   // loop, so an oversized message must not be allowed to stall the Pi.
   let coreBody = (msg.body ?? '').slice(0, MAX_BODY_LEN);
+  // "home all" / "work tomorrow last": a saved route with a day pick. Like a
+  // bare saved route, it is always honoured — it ends any custom flow.
+  const savedPick = parseSavedPick(coreBody, botRoutes, now);
   if (deps.conversation) {
     const store = deps.conversation;
 
@@ -344,7 +357,9 @@ export async function handleMessage(
     };
 
     const flow = store.get(sender);
-    if (flow) {
+    if (savedPick !== null) {
+      store.clear(sender); // served by the core path below
+    } else if (flow) {
       const outcome = continueRoute(coreBody, sender, flow, store, now);
       if (outcome.kind === 'breakout') {
         // Reserved/control word during a flow → fall through to the core path.
@@ -376,6 +391,7 @@ export async function handleMessage(
   // a configured route/alias (those are handled by parseInput above) (§7.2).
   if (
     deps.conversation &&
+    savedPick === null &&
     parsed.kind === 'menu' &&
     (resolveDate(coreBody, now) !== null || resolveTime(coreBody) !== null)
   ) {
@@ -391,7 +407,18 @@ export async function handleMessage(
   async function fetchAndSend(signal: AbortSignal): Promise<void> {
     let message: string;
 
-    if (parsed.kind === 'route') {
+    if (savedPick !== null) {
+      const configRoute = config.routes.find((r) => r.key === savedPick.route.key);
+      if (!configRoute) {
+        message = outage();
+      } else {
+        servedRouteKey = configRoute.key;
+        const { pick } = savedPick;
+        const day = combine(savedPick.date, { kind: 'pick', pick }, now);
+        const result = await deps.fetchRoutes(configRoute.from_id, configRoute.to_id, day, signal);
+        message = pickMessage(result, configRoute.label_en, pick, day, now);
+      }
+    } else if (parsed.kind === 'route') {
       const configRoute = config.routes.find((r) => r.key === parsed.route.key);
       if (!configRoute) {
         // Should never happen if botRoutes and config.routes are in sync.

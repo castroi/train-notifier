@@ -54,6 +54,9 @@ async function fetchWithRetry(url: string, init: RequestInit, maxRetries = 2): P
   throw lastError;
 }
 
+/** Upper bound on travels kept from one rail response. */
+const MAX_TRAVELS = 400;
+
 export async function fetchRoutes(
   fromId: number,
   toId: number,
@@ -108,6 +111,13 @@ export async function fetchRoutes(
     !Array.isArray(data.result.travels)
   ) {
     throw new Error('Rail API returned unexpected response shape');
+  }
+
+  // Bound the work done on an upstream response: a real answer is one or two
+  // service days (a few hundred travels at most), so anything past this is a
+  // broken or hostile response and is dropped before it is formatted.
+  if (data.result.travels.length > MAX_TRAVELS) {
+    data.result.travels = data.result.travels.slice(0, MAX_TRAVELS);
   }
 
   return data;

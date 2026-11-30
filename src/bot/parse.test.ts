@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { parseInput, resolveEager } from './parse.ts';
+import { parseInput, parseSavedPick, resolveEager } from './parse.ts';
 import type { BotRoute, BotWindow } from './types.ts';
 
 // ---------------------------------------------------------------------------
@@ -237,5 +237,69 @@ describe('resolveEager — window matching', () => {
   it('empty windows array returns null', () => {
     const now = dateAtJerusalemTime(8, 0);
     assert.equal(resolveEager(now, []), null);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// parseSavedPick — saved route + first / last / all
+// ---------------------------------------------------------------------------
+
+describe('parseSavedPick', () => {
+  // 2026-06-22 12:00 Asia/Jerusalem (Mon).
+  const NOW = new Date(Date.UTC(2026, 5, 22, 9, 0, 0));
+  const TODAY = { kind: 'date', y: 2026, m: 6, d: 22 };
+  const TOMORROW = { kind: 'date', y: 2026, m: 6, d: 23 };
+
+  function expectPick(text: string, key: string, date: object, pick: string): void {
+    const out = parseSavedPick(text, ROUTES, NOW);
+    if (out === null) throw new Error(`expected a match for "${text}"`);
+    assert.equal(out.route.key, key);
+    assert.deepEqual(out.date, date);
+    assert.equal(out.pick, pick);
+  }
+
+  it('route then pick defaults to today', () => {
+    expectPick('home all', 'home', TODAY, 'all');
+    expectPick('Work LAST', 'work', TODAY, 'last');
+  });
+
+  it('pick then route', () => {
+    expectPick('last home', 'home', TODAY, 'last');
+    expectPick('first work', 'work', TODAY, 'first');
+  });
+
+  it('a date on either side of the route', () => {
+    expectPick('home tomorrow all', 'home', TOMORROW, 'all');
+    expectPick('tomorrow home last', 'home', TOMORROW, 'last');
+    expectPick('last home tomorrow', 'home', TOMORROW, 'last');
+    expectPick('work 17/12 first', 'work', { kind: 'date', y: 2026, m: 12, d: 17 }, 'first');
+  });
+
+  it('menu numbers work as the route', () => {
+    expectPick('2 all', 'home', TODAY, 'all');
+    expectPick('1 tomorrow last', 'work', TOMORROW, 'last');
+  });
+
+  it('Hebrew, including the two-word "כל היום"', () => {
+    expectPick('בית מחר הכל', 'home', TOMORROW, 'all');
+    expectPick('אחרונה עבודה', 'work', TODAY, 'last');
+    expectPick('בית כל היום', 'home', TODAY, 'all');
+  });
+
+  it('leaves everything else alone', () => {
+    for (const text of [
+      'home',
+      '2',
+      'last',
+      'tomorrow last',
+      'home tomorrow',
+      'home banana all',
+      '3 all', // no route 3
+      '2x all',
+      'haifa all',
+      'home work all',
+    ]) {
+      assert.equal(parseSavedPick(text, ROUTES, NOW), null, text);
+    }
   });
 });

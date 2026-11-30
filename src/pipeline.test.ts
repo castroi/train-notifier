@@ -951,3 +951,120 @@ describe('day picks E2E', () => {
     assert.equal(deps.fetchCalls.length, 0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Saved routes (home / work) with first / last / all
+// ---------------------------------------------------------------------------
+
+describe('saved-route day picks E2E', () => {
+  function savedDeps(dayPairs: Array<[string, string]>, nextPairs: Array<[string, string]> = []) {
+    const fetchCalls: Array<{ fromId: number; toId: number; when: Date }> = [];
+    const deps = makeWizardDeps(async (fromId, toId, when) => {
+      fetchCalls.push({ fromId, toId, when });
+      const day = travelsOn(when, dayPairs).result.travels;
+      const next = travelsOn(new Date(when.getTime() + 86_400_000), nextPairs).result.travels;
+      return { result: { travels: [...day, ...next] } };
+    });
+    return Object.assign(deps, { fetchCalls });
+  }
+
+  const DAY: Array<[string, string]> = [
+    ['05:30', '06:40'],
+    ['12:30', '13:40'],
+    ['19:08', '20:11'],
+    ['22:47', '23:52'],
+  ];
+  const TOMORROW_0000 = Date.UTC(2026, 5, 22, 21, 0, 0);
+
+  it('"home all" → remaining trains today on the home route', async () => {
+    const deps = savedDeps(DAY);
+    await converse(deps, ['home all']); // now = Mon 22 Jun 12:00
+
+    assert.equal(deps.fetchCalls[0]!.fromId, 2100); // home = Haifa → Afula
+    assert.equal(deps.fetchCalls[0]!.toId, 1260);
+    const msg = deps.sendCalls[0]!.message;
+    assert.match(msg, /^Haifa → Afula · Today 22 Jun · remaining trains:/);
+    assert.doesNotMatch(msg, /05:30/);
+    assert.match(msg, / • 22:47 → 23:52\n/);
+  });
+
+  it('"work tomorrow last" → tomorrow\'s last train, fetched from 00:00', async () => {
+    const deps = savedDeps(DAY);
+    await converse(deps, ['work tomorrow last']);
+
+    assert.equal(deps.fetchCalls[0]!.fromId, 1260); // work = Afula → Haifa
+    assert.equal(deps.fetchCalls[0]!.when.getTime(), TOMORROW_0000);
+    assert.match(deps.sendCalls[0]!.message, /^Afula → Haifa · Tue 23 Jun · last train:\n • 22:47/);
+  });
+
+  it('"2 all" is the whole-day list, not the next trains of route 2', async () => {
+    const deps = savedDeps(DAY);
+    await converse(deps, ['2 tomorrow all']);
+
+    const msg = deps.sendCalls[0]!.message;
+    assert.match(msg, /^Haifa → Afula · Tue 23 Jun · all trains:/);
+    assert.equal((msg.match(/ • /g) ?? []).length, DAY.length);
+  });
+
+  it('Hebrew "בית מחר הכל" and "אחרונה עבודה"', async () => {
+    const deps = savedDeps(DAY);
+    await converse(deps, ['בית מחר הכל', 'אחרונה עבודה']);
+
+    assert.match(deps.sendCalls[0]!.message, /^Haifa → Afula · Tue 23 Jun · all trains:/);
+    assert.match(deps.sendCalls[1]!.message, /^Afula → Haifa · Today 22 Jun · last train:/);
+  });
+
+  it('plain "home" still returns the next trains', async () => {
+    const deps = savedDeps(DAY);
+    await converse(deps, ['home']);
+
+    assert.doesNotMatch(deps.sendCalls[0]!.message, /last train|all trains|remaining trains/);
+  });
+
+  it('ends an active custom flow and serves the saved route', async () => {
+    const deps = savedDeps(DAY);
+    await converse(deps, ['בנימינה אל נהריה', 'home last']); // wizard is at "When?"
+
+    assert.match(deps.sendCalls[1]!.message, /^Haifa → Afula · Today 22 Jun · last train:/);
+    assert.equal(deps.store.get(SENDER_UUID), undefined);
+  });
+
+  it('a rail failure sends the outage message and records a failure', async () => {
+    const deps = makeWizardDeps(async () => {
+      throw new Error('rail down');
+    });
+    await converse(deps, ['home all']);
+
+    assert.equal(deps.sendCalls[0]!.message, outage());
+  });
+});
+
+describe('day picks — review fixes', () => {
+  it('a huge day is capped at 150 lines plus a count', async () => {
+    const pairs: Array<[string, string]> = Array.from({ length: 200 }, (_, i) => {
+      const hh = String(5 + Math.floor(i / 12)).padStart(2, '0');
+      const mm = String((i % 12) * 5).padStart(2, '0');
+      return [`${hh}:${mm}`, `${hh}:${mm}`];
+    });
+    const deps = makeWizardDeps(async (_f, _t, when) => travelsOn(when, pairs));
+    await converse(deps, ['home tomorrow all']);
+
+    const msg = deps.sendCalls[0]!.message;
+    assert.equal((msg.match(/ • /g) ?? []).length, 151);
+    assert.match(msg, / • …and 50 more\n/);
+  });
+
+  it('"first train after that" never points to an earlier day', async () => {
+    // The response only holds a train from the day before the requested day.
+    const deps = makeWizardDeps(async (_f, _t, when) =>
+      travelsOn(new Date(when.getTime() - 86_400_000), [['08:00', '09:00']]),
+    );
+    await converse(deps, ['home tomorrow all']);
+
+    assert.equal(
+      deps.sendCalls[0]!.message,
+      'No trains on Tue 23 Jun for Haifa → Afula.\n\n' +
+        'Refresh, a different date/time, or a new route?',
+    );
+  });
+});

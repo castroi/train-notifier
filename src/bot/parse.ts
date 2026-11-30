@@ -1,3 +1,4 @@
+import { type DateSlot, type DayPick, resolveDate, resolvePick } from './datetime.ts';
 import { normalize } from './normalize.ts';
 import type { BotRoute, BotWindow } from './types.ts';
 
@@ -42,6 +43,57 @@ export function parseInput(text: string, routes: BotRoute[]): ParseResult {
 
   // Rule (c): no match → menu
   return { kind: 'menu' };
+}
+
+/** A saved route plus a day pick: "home all", "work tomorrow last", "אחרונה בית". */
+export interface SavedPick {
+  route: BotRoute;
+  date: DateSlot;
+  pick: DayPick;
+}
+
+/** A saved route named by its whole text: a bare menu number or an exact alias. */
+function savedRoute(text: string, routes: BotRoute[]): BotRoute | undefined {
+  if (/^\d+$/.test(text)) return routes.find((r) => r.index === Number(text));
+  return routes.find((r) => r.aliases.some((a) => normalize(a) === text));
+}
+
+/**
+ * Parse "<route> [date] <pick>" or "<pick> [date] <route>" for a saved route,
+ * e.g. "home all", "2 tomorrow last", "last home", "בית מחר הכל". The date is
+ * optional (default today) and may sit on either side of the route. Returns
+ * null unless every word is accounted for, so plain "home" / "2" and any free
+ * text keep their existing meaning.
+ */
+export function parseSavedPick(text: string, routes: BotRoute[], now: Date): SavedPick | null {
+  const words = normalize(text).split(' ');
+  if (words.length < 2 || words.length > 5) return null;
+
+  // The pick word(s) — one or two words ("כל היום") — at either end.
+  const splits: Array<[DayPick, string[]]> = [];
+  for (const n of [2, 1]) {
+    if (words.length <= n) continue;
+    const tail = resolvePick(words.slice(-n).join(' '));
+    if (tail !== null) splits.push([tail, words.slice(0, -n)]);
+    const head = resolvePick(words.slice(0, n).join(' '));
+    if (head !== null) splits.push([head, words.slice(n)]);
+  }
+
+  for (const [pick, rest] of splits) {
+    // Optional single-word date at either end of what is left.
+    const options: Array<[string[], string | null]> = [[rest, null]];
+    if (rest.length > 1) {
+      options.push([rest.slice(0, -1), rest[rest.length - 1]]);
+      options.push([rest.slice(1), rest[0]]);
+    }
+    for (const [routeWords, dateWord] of options) {
+      const date = resolveDate(dateWord ?? 'today', now);
+      if (date === null) continue;
+      const route = savedRoute(routeWords.join(' '), routes);
+      if (route !== undefined) return { route, date, pick };
+    }
+  }
+  return null;
 }
 
 /**
