@@ -442,3 +442,71 @@ describe('extractTrains', () => {
     assert.equal(t[0].dayNote, 'tomorrow');
   });
 });
+
+describe('extractTrains — untrusted rail values', () => {
+  const NOW = new Date('2026-06-22T00:00:00+03:00').getTime();
+
+  function only(result: RailApiGetRoutesResult) {
+    const out = extractTrains(result, 5, NOW);
+    assert.equal(out.length, 1);
+    return out[0]!;
+  }
+
+  it('a non-date time keeps a valid leading HH:MM', () => {
+    const t = only(makeResult({ departureTime: '07:30:00', arrivalTime: '08:15:00' }));
+    assert.equal(t.departHHMM, '07:30');
+    assert.equal(t.arriveHHMM, '08:15');
+  });
+
+  it('garbage or control characters become "--:--", never echoed', () => {
+    const t = only(makeResult({ departureTime: '\u202e\u0007XYZ', arrivalTime: '99:99' }));
+    assert.equal(t.departHHMM, '--:--');
+    assert.equal(t.arriveHHMM, '--:--');
+  });
+
+  it('a non-string time becomes "--:--"', () => {
+    const result = makeResult({});
+    (result.result.travels[0] as { departureTime: unknown }).departureTime = { evil: true };
+    const out = extractTrains(result, 5, NOW);
+    assert.equal(out[0]!.departHHMM, '--:--');
+  });
+
+  it('a non-numeric delay is treated as on time', () => {
+    const t = only(
+      makeResult({
+        departureTime: '2026-06-22T07:30:00+03:00',
+        trainPosition: { calcDiffMinutes: 'x'.repeat(500) },
+      }),
+    );
+    assert.equal(t.delayMin, 0);
+    assert.match(formatTrainLine(t), /· on time/);
+  });
+
+  it('a huge delay is clamped and a fractional one rounded', () => {
+    const big = only(
+      makeResult({ departureTime: '2026-06-22T07:30:00+03:00', calcDiffMinutes: 1e9 }),
+    );
+    assert.equal(big.delayMin, 999);
+    const frac = only(
+      makeResult({ departureTime: '2026-06-22T07:30:00+03:00', calcDiffMinutes: 4.6 }),
+    );
+    assert.equal(frac.delayMin, 5);
+  });
+
+  it('a bogus platform is omitted from the line', () => {
+    for (const bad of [-1, 2.5, 1000, Number.NaN]) {
+      const t = only(
+        makeResult({
+          departureTime: '2026-06-22T07:30:00+03:00',
+          originPlatform: bad,
+          calcDiffMinutes: 0,
+        }),
+      );
+      assert.equal(t.platform, 0, String(bad));
+      assert.doesNotMatch(formatTrainLine(t), /plat/);
+    }
+    const str = makeResult({ departureTime: '2026-06-22T07:30:00+03:00', calcDiffMinutes: 0 });
+    (str.result.travels[0]!.trains[0] as { originPlatform: unknown }).originPlatform = '3; drop';
+    assert.equal(extractTrains(str, 5, NOW)[0]!.platform, 0);
+  });
+});

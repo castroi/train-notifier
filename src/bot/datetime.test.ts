@@ -147,3 +147,25 @@ describe('describeDay', () => {
     assert.equal(describeDay({ kind: 'date', y: 2026, m: 9, d: 17 }, NOW), 'on 17/9');
   });
 });
+
+describe('resolveDate — calendar validation', () => {
+  it('rejects days that do not exist in the month', () => {
+    assert.equal(resolveDate('31/2', NOW), null);
+    assert.equal(resolveDate('31/4', NOW), null);
+    assert.equal(resolveDate('29/2/2027', NOW), null);
+  });
+
+  it('accepts the last real day of each month, leap years included', () => {
+    assert.deepEqual(resolveDate('28/2/2027', NOW), { kind: 'date', y: 2027, m: 2, d: 28 });
+    assert.deepEqual(resolveDate('29/2/2028', NOW), { kind: 'date', y: 2028, m: 2, d: 29 });
+    assert.deepEqual(resolveDate('30/4', NOW), { kind: 'date', y: 2026, m: 4, d: 30 });
+    assert.deepEqual(resolveDate('31/12', NOW), { kind: 'date', y: 2026, m: 12, d: 31 });
+  });
+
+  it('rejects years outside 2000–2099', () => {
+    assert.equal(resolveDate('1/1/0000', NOW), null);
+    assert.equal(resolveDate('1/1/1999', NOW), null);
+    assert.equal(resolveDate('31/12/9999', NOW), null);
+    assert.deepEqual(resolveDate('1/1/2027', NOW), { kind: 'date', y: 2027, m: 1, d: 1 });
+  });
+});

@@ -86,6 +86,15 @@ function jerusalemWallClockToDate(y: number, m: number, d: number, hh: number, m
   return new Date(guess - jerusalemOffsetMs(guess));
 }
 
+/** Accepted range for an explicit D/M/YYYY year. */
+const MIN_YEAR = 2000;
+const MAX_YEAR = 2099;
+
+/** Days in a calendar month (m is 1-based), leap years included. */
+function daysInMonth(y: number, m: number): number {
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+
 /** Resolve a date token to a slot, or null if it is not an accepted date form. */
 export function resolveDate(token: string, now: Date): DateSlot | null {
   const t = normalize(token);
@@ -100,7 +109,10 @@ export function resolveDate(token: string, now: Date): DateSlot | null {
     const d = Number(m[1]);
     const mon = Number(m[2]);
     const y = m[3] ? Number(m[3]) : jerusalemYMD(now).y;
-    if (mon < 1 || mon > 12 || d < 1 || d > 31) return null;
+    // Reject impossible calendar dates (31/2 would otherwise roll into March)
+    // and years outside the timetable's range (Date.UTC maps 0–99 to 19xx).
+    if (y < MIN_YEAR || y > MAX_YEAR) return null;
+    if (mon < 1 || mon > 12 || d < 1 || d > daysInMonth(y, mon)) return null;
     return { kind: 'date', y, m: mon, d };
   }
   return null;
