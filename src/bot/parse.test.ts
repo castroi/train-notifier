@@ -316,3 +316,34 @@ describe('parseSavedPick', () => {
     }
   });
 });
+
+describe('parseSavedPick — an exact alias wins', () => {
+  const NOW = new Date(Date.UTC(2026, 5, 22, 9, 0, 0));
+  const STOP: BotRoute = {
+    key: 'stop',
+    index: 3,
+    label_en: 'Stop',
+    label_he: 'תחנה',
+    aliases: ['stop', 'last stop'],
+  };
+  const FIRST_HOME: BotRoute = {
+    key: 'fh',
+    index: 4,
+    label_en: 'First home',
+    label_he: 'בית ראשון',
+    aliases: ['first home'],
+  };
+  const MORE = [...ROUTES, STOP, FIRST_HOME];
+
+  it('an alias containing a pick word is not read as a pick', () => {
+    assert.equal(parseSavedPick('last stop', MORE, NOW), null);
+    assert.equal(parseSavedPick('first home', MORE, NOW), null);
+    assert.deepEqual(parseInput('first home', MORE), { kind: 'route', route: FIRST_HOME });
+  });
+
+  it('such an alias still combines with a pick', () => {
+    const out = parseSavedPick('last stop tomorrow all', MORE, NOW);
+    assert.equal(out?.route.key, 'stop');
+    assert.equal(out?.pick, 'all');
+  });
+});

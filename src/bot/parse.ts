@@ -63,10 +63,13 @@ function savedRoute(text: string, routes: BotRoute[]): BotRoute | undefined {
  * "2 tomorrow last", "home last tomorrow", "last home", "בית מחר הכל". The pick
  * (one or two words, e.g. "כל היום") may sit anywhere; the date is optional
  * (default today) and sits on either side of the route. Returns null unless
- * every word is accounted for, so plain "home" / "2" and free text keep their
- * existing meaning.
+ * every word is accounted for, so plain "home" / "2", an exact alias and free
+ * text keep their existing meaning.
  */
 export function parseSavedPick(text: string, routes: BotRoute[], now: Date): SavedPick | null {
+  // An exact alias always means that route, even one containing a pick word
+  // ("last stop", "first home") — the saved route's next trains win.
+  if (savedRoute(normalize(text), routes) !== undefined) return null;
   const words = normalize(text).split(' ');
   if (words.length < 2 || words.length > 5) return null;
 
