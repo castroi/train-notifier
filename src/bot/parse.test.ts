@@ -275,6 +275,18 @@ describe('parseSavedPick', () => {
     expectPick('work 17/12 first', 'work', { kind: 'date', y: 2026, m: 12, d: 17 }, 'first');
   });
 
+  it('the pick may sit between the route and the date', () => {
+    expectPick('home last tomorrow', 'home', TOMORROW, 'last');
+    expectPick('2 last tomorrow', 'home', TOMORROW, 'last');
+    expectPick('tomorrow last work', 'work', TOMORROW, 'last');
+    expectPick('בית הכל מחר', 'home', TOMORROW, 'all');
+  });
+
+  it('two-word picks: "all day" / "full day" / "כל היום"', () => {
+    expectPick('home all day', 'home', TODAY, 'all');
+    expectPick('work tomorrow full day', 'work', TOMORROW, 'all');
+  });
+
   it('menu numbers work as the route', () => {
     expectPick('2 all', 'home', TODAY, 'all');
     expectPick('1 tomorrow last', 'work', TOMORROW, 'last');
@@ -298,6 +310,7 @@ describe('parseSavedPick', () => {
       '2x all',
       'haifa all',
       'home work all',
+      'בית ראשון', // "home Sunday", not "first train home"
     ]) {
       assert.equal(parseSavedPick(text, ROUTES, NOW), null, text);
     }

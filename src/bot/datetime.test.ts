@@ -155,8 +155,8 @@ describe('day picks', () => {
     assert.equal(resolvePick('LAST'), 'last');
     assert.equal(resolvePick('all'), 'all');
     assert.equal(resolvePick('full day'), 'all');
+    assert.equal(resolvePick('all day'), 'all');
     assert.equal(resolvePick('ראשונה'), 'first');
-    assert.equal(resolvePick('ראשון'), 'first');
     assert.equal(resolvePick('אחרונה'), 'last');
     assert.equal(resolvePick('אחרון'), 'last');
     assert.equal(resolvePick('הכל'), 'all');
@@ -166,6 +166,10 @@ describe('day picks', () => {
 
   it('resolvePick tolerates the bidi marks Hebrew keyboards add', () => {
     assert.equal(resolvePick('\u200fאחרונה\u200f'), 'last');
+  });
+
+  it('masculine ראשון is not a pick (it also means Sunday / Rishon)', () => {
+    assert.equal(resolvePick('ראשון'), null);
   });
 
   it('resolvePick rejects other words', () => {

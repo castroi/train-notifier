@@ -59,24 +59,25 @@ function savedRoute(text: string, routes: BotRoute[]): BotRoute | undefined {
 }
 
 /**
- * Parse "<route> [date] <pick>" or "<pick> [date] <route>" for a saved route,
- * e.g. "home all", "2 tomorrow last", "last home", "בית מחר הכל". The date is
- * optional (default today) and may sit on either side of the route. Returns
- * null unless every word is accounted for, so plain "home" / "2" and any free
- * text keep their existing meaning.
+ * Parse a saved route plus a day pick, in any word order: "home all",
+ * "2 tomorrow last", "home last tomorrow", "last home", "בית מחר הכל". The pick
+ * (one or two words, e.g. "כל היום") may sit anywhere; the date is optional
+ * (default today) and sits on either side of the route. Returns null unless
+ * every word is accounted for, so plain "home" / "2" and free text keep their
+ * existing meaning.
  */
 export function parseSavedPick(text: string, routes: BotRoute[], now: Date): SavedPick | null {
   const words = normalize(text).split(' ');
   if (words.length < 2 || words.length > 5) return null;
 
-  // The pick word(s) — one or two words ("כל היום") — at either end.
+  // Every place the pick word(s) could be; the rest must be route [+ date].
   const splits: Array<[DayPick, string[]]> = [];
   for (const n of [2, 1]) {
-    if (words.length <= n) continue;
-    const tail = resolvePick(words.slice(-n).join(' '));
-    if (tail !== null) splits.push([tail, words.slice(0, -n)]);
-    const head = resolvePick(words.slice(0, n).join(' '));
-    if (head !== null) splits.push([head, words.slice(n)]);
+    for (let i = 0; i + n <= words.length; i++) {
+      const pick = resolvePick(words.slice(i, i + n).join(' '));
+      const rest = [...words.slice(0, i), ...words.slice(i + n)];
+      if (pick !== null && rest.length > 0) splits.push([pick, rest]);
+    }
   }
 
   for (const [pick, rest] of splits) {

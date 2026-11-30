@@ -32,19 +32,20 @@ const NOW_WORDS = new Set(['now', 'עכשיו'].map(normalize));
 const TODAY_WORDS = new Set(['today', 'היום'].map(normalize));
 const TOMORROW_WORDS = new Set(['tomorrow', 'מחר'].map(normalize));
 
-// Day-pick keywords, EN + HE. Hebrew accepts both genders (רכבת is feminine,
-// but people also type the masculine form) and both spellings of "all".
+// Day-pick keywords, EN + HE. Hebrew accepts both spellings of "all" and the
+// masculine אחרון. Masculine ראשון is deliberately NOT a pick: it also means
+// "Sunday" and starts "Rishon LeZion", so it is kept free for dates/stations.
 const PICK_WORDS: ReadonlyMap<string, DayPick> = new Map(
   (
     [
       ['first', 'first'],
       ['ראשונה', 'first'],
-      ['ראשון', 'first'],
       ['last', 'last'],
       ['אחרונה', 'last'],
       ['אחרון', 'last'],
       ['all', 'all'],
       ['full day', 'all'],
+      ['all day', 'all'],
       ['הכל', 'all'],
       ['הכול', 'all'],
       ['כל היום', 'all'],

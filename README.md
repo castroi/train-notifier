@@ -230,17 +230,20 @@ bot → Haifa Center → Afula · Tue 1 Dec · last train:
 - **Shortcut:** `first` / `last` / `all` at the date question means *today*, so `last` gets tonight's last train in one message.
 - **Today's `all`** lists only the trains still to come ("remaining trains").
 - **Today's `first`** still shows the day's first train, tagged `departed` if it already left.
+- **Departed** is judged by the scheduled departure time, not including any delay.
+- **Midnight:** a train belongs to the day it departs. A 00:20 train is the next day's first train, never tonight's last.
 - **Compact lines:** only trains within the next hour show delay and platform. Later trains show times only.
 - **No service:** a day with no (more) trains says so (`No trains on Sat 5 Dec…`, `No more trains today…`) and offers the next service day's first train. It never shows another day's timetable as if it were the requested day.
 - **Follow-ups:** after any result, `first` / `last` / `all` reuse the route and date. A new date keeps the pick, and `refresh` replays it. A clock time or `now` goes back to the next trains.
 - **Lists are capped** at 150 lines (`…and N more`). A real day is far shorter; the cap only guards against a broken rail response.
 
-**Saved routes:** add the pick, and optionally a date, to a saved route's name or menu number. The pick can go before or after the route, and the date on either side of it. Without a date it means today. This also ends any custom-route flow in progress.
+**Saved routes:** add the pick, and optionally a date, to a saved route's name or menu number, in any order. Without a date it means today. This also ends any custom-route flow in progress.
 
 ```
 me  → home all              (remaining trains home today)
 me  → work tomorrow last    (tomorrow's last train to work)
 me  → last home             (tonight's last train home)
+me  → home last tomorrow     (tomorrow's last train home)
 me  → 2 17/12 first         (route 2, first train on 17 Dec)
 me  → בית מחר הכל           (all trains home tomorrow)
 ```

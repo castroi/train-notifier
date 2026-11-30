@@ -35,6 +35,8 @@ import {
   extractTrains,
   formatCompactLine,
   formatTrainLine,
+  isDeparted,
+  jerusalemDateStr,
   summarizeAll,
 } from './rail/format.ts';
 import type { RailApiGetRoutesResult } from './rail/types.ts';
@@ -185,20 +187,14 @@ export async function trainLinesFor(
   return { lines: trains.map(formatTrainLine), firstDayNote: trains[0]?.dayNote ?? '' };
 }
 
-/** "YYYY-MM-DD" for an instant, in Asia/Jerusalem. */
-function jerusalemYMD(d: Date): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Jerusalem',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(d);
-}
-
 /**
  * Build the reply for a day pick (first / last / all) from one rail response.
  * `day` is 00:00 of the requested Jerusalem day; the API returns that whole day
  * plus the next service day, so one fetch covers every case.
+ *
+ * A train belongs to the calendar day it departs on: a 00:20 train is the next
+ * day's first train, never tonight's last. "Departed" is judged from the
+ * scheduled departure only (see isDeparted).
  *
  *   first — the day's first train (tagged "departed" if it already left today).
  *   last  — the day's last train; today, if it already left → "no more trains".
@@ -214,19 +210,16 @@ export function pickMessage(
   now: Date,
 ): string {
   const nowMs = now.getTime();
-  const isToday = jerusalemYMD(day) === jerusalemYMD(now);
+  const isToday = jerusalemDateStr(day.getTime()) === jerusalemDateStr(nowMs);
   const timetable = summarizeAll(result, day.getTime());
   const dayTrains = timetable.filter((t) => t.dayNote === '');
-  // Today's catchable trains (live-position aware, like the next-trains path).
-  const remaining = isToday
-    ? extractTrains(result, Number.POSITIVE_INFINITY, nowMs).filter((t) => t.dayNote === '')
-    : dayTrains;
+  const remaining = isToday ? dayTrains.filter((t) => !isDeparted(t, nowMs)) : dayTrains;
 
   let chosen: typeof dayTrains;
   if (pick === 'first') {
     chosen = dayTrains.slice(0, 1);
   } else if (pick === 'last') {
-    chosen = remaining.length > 0 ? dayTrains.slice(-1) : [];
+    chosen = remaining.slice(-1); // today: empty once the last train has left
   } else {
     chosen = remaining;
   }
@@ -391,7 +384,6 @@ export async function handleMessage(
   // a configured route/alias (those are handled by parseInput above) (§7.2).
   if (
     deps.conversation &&
-    savedPick === null &&
     parsed.kind === 'menu' &&
     (resolveDate(coreBody, now) !== null || resolveTime(coreBody) !== null)
   ) {

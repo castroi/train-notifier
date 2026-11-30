@@ -1068,3 +1068,62 @@ describe('day picks — review fixes', () => {
     );
   });
 });
+
+describe('day picks — departed, midnight, counters', () => {
+  it('a late train still upstream but past its scheduled time is not "remaining"', async () => {
+    // 11:50 train, live position upstream of the boarding station, at 12:00.
+    const deps = makeWizardDeps(async (_f, _t, when) => {
+      const r = travelsOn(when, [
+        ['11:50', '12:50'],
+        ['19:08', '20:11'],
+      ]);
+      const t0 = r.result.travels[0]!.trains[0]!;
+      t0.trainPosition = { calcDiffMinutes: 0, currentLastStation: 1 };
+      t0.routeStations = [{ stationId: 1 }, { stationId: 2800 }, { stationId: 1600 }];
+      return r;
+    });
+    await converse(deps, ['בנימינה אל נהריה', 'today', 'all']);
+
+    const msg = deps.sendCalls[2]!.message;
+    assert.doesNotMatch(msg, /11:50/);
+    assert.doesNotMatch(msg, /departed/);
+    assert.match(msg, / • 19:08 → 20:11\n/);
+  });
+
+  it('after-midnight trains belong to the next day', async () => {
+    // Every day runs 00:20 and 22:47; the response also holds the next day's 00:20.
+    const deps = makeWizardDeps(async (_f, _t, when) => {
+      const day = travelsOn(when, [
+        ['00:20', '01:25'],
+        ['22:47', '23:52'],
+      ]).result.travels;
+      const next = travelsOn(new Date(when.getTime() + 86_400_000), [['00:20', '01:25']]);
+      return { result: { travels: [...day, ...next.result.travels] } };
+    });
+    await converse(deps, ['home last', 'home tomorrow all']);
+
+    // Tonight's last is 22:47 — the 00:20 is not included.
+    assert.match(deps.sendCalls[0]!.message, /· last train:\n • 22:47 → 23:52\n\n/);
+    // Tomorrow's list starts with the 00:20 that departs on that day.
+    assert.match(deps.sendCalls[1]!.message, /· all trains:\n • 00:20 → 01:25\n • 22:47/);
+  });
+
+  it('a saved pick records one success for that route', async () => {
+    const deps = makeWizardDeps(async (_f, _t, when) => travelsOn(when, [['19:08', '20:11']]));
+    await converse(deps, ['home all']);
+
+    assert.equal(deps.counters.flush(), 'counters route=home success=1 fail=0 timeout=0');
+  });
+
+  it('"2 last tomorrow" is tomorrow\'s last train, not route 2\'s next trains', async () => {
+    const deps = makeWizardDeps(async (_f, _t, when) =>
+      travelsOn(when, [
+        ['05:30', '06:40'],
+        ['22:47', '23:52'],
+      ]),
+    );
+    await converse(deps, ['2 last tomorrow']);
+
+    assert.match(deps.sendCalls[0]!.message, /^Haifa → Afula · Tue 23 Jun · last train:/);
+  });
+});

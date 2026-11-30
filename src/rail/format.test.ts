@@ -4,6 +4,7 @@ import {
   extractTrains,
   formatCompactLine,
   formatTrainLine,
+  isDeparted,
   summarizeAll,
   type TrainSummary,
 } from './format.ts';
@@ -475,12 +476,11 @@ describe('formatCompactLine', () => {
     assert.equal(formatCompactLine(train, DEP + 10 * 60_000), '19:00 → 20:05 · departed');
   });
 
-  it('a delayed train is not departed until its delayed time passes', () => {
+  it('departed is judged by the scheduled time, ignoring any delay', () => {
     const late = { ...train, delayMin: 15 };
-    assert.equal(
-      formatCompactLine(late, DEP + 10 * 60_000),
-      '19:00 → 20:05 · +15 min · plat 3',
-    );
+    assert.equal(formatCompactLine(late, DEP + 10 * 60_000), '19:00 → 20:05 · departed');
+    assert.equal(isDeparted(late, DEP + 10 * 60_000), true);
+    assert.equal(isDeparted(late, DEP + 30_000), false); // inside the 1-minute grace
   });
 });
 
