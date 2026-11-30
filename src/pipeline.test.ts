@@ -822,3 +822,132 @@ describe('refresh E2E', () => {
     assert.equal(deps.fetchCalls.length, 0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Day picks end-to-end — first / last / all
+// ---------------------------------------------------------------------------
+
+describe('day picks E2E', () => {
+  /** Fake rail API: `dayPairs` on the queried day, `nextPairs` on the day after. */
+  function dayDeps(dayPairs: Array<[string, string]>, nextPairs: Array<[string, string]> = []) {
+    const fetchCalls: Array<{ fromId: number; toId: number; when: Date }> = [];
+    const deps = makeWizardDeps(async (fromId, toId, when) => {
+      fetchCalls.push({ fromId, toId, when });
+      const day = travelsOn(when, dayPairs).result.travels;
+      const next = travelsOn(new Date(when.getTime() + 86_400_000), nextPairs).result.travels;
+      return { result: { travels: [...day, ...next] } };
+    });
+    return Object.assign(deps, { fetchCalls });
+  }
+
+  const DAY: Array<[string, string]> = [
+    ['05:30', '06:40'],
+    ['11:00', '12:10'],
+    ['12:30', '13:40'],
+    ['19:08', '20:11'],
+    ['22:47', '23:52'],
+  ];
+
+  it('tomorrow → last: the last train, fetched from 00:00, compact line', async () => {
+    const deps = dayDeps(DAY, [['05:30', '06:40']]);
+    await converse(deps, ['בנימינה אל נהריה', 'tomorrow', 'last']);
+
+    // 2026-06-23 00:00 Jerusalem = 22 Jun 21:00Z.
+    assert.equal(deps.fetchCalls[0]!.when.getTime(), Date.UTC(2026, 5, 22, 21, 0, 0));
+    assert.equal(
+      deps.sendCalls[2]!.message,
+      'Binyamina → Nahariya · Tue 23 Jun · last train:\n • 22:47 → 23:52\n\n' +
+        'Refresh, a different date/time, or a new route?',
+    );
+  });
+
+  it('tomorrow → all: the whole day, next day excluded, no live status', async () => {
+    const deps = dayDeps(DAY, [['05:30', '06:40']]);
+    await converse(deps, ['בנימינה אל נהריה', 'tomorrow', 'all']);
+
+    const msg = deps.sendCalls[2]!.message;
+    assert.match(msg, /^Binyamina → Nahariya · Tue 23 Jun · all trains:/);
+    assert.equal((msg.match(/ • /g) ?? []).length, DAY.length);
+    assert.doesNotMatch(msg, /on time|plat/);
+  });
+
+  it('today → all: only the remaining trains, the next one with live status', async () => {
+    const deps = dayDeps(DAY);
+    await converse(deps, ['בנימינה אל נהריה', 'today', 'all']); // now = 12:00
+
+    const msg = deps.sendCalls[2]!.message;
+    assert.match(msg, /^Binyamina → Nahariya · Today 22 Jun · remaining trains:/);
+    assert.doesNotMatch(msg, /05:30|11:00/);
+    assert.match(msg, / • 12:30 → 13:40 · on time · plat 3\n/); // within the hour
+    assert.match(msg, / • 19:08 → 20:11\n/); // later → plain
+  });
+
+  it('today → first after it left: shows it, tagged departed', async () => {
+    const deps = dayDeps(DAY);
+    await converse(deps, ['בנימינה אל נהריה', 'today', 'first']);
+
+    assert.match(
+      deps.sendCalls[2]!.message,
+      /· Today 22 Jun · first train:\n • 05:30 → 06:40 · departed\n/,
+    );
+  });
+
+  it('"last" at the date step is today\'s last train in one message', async () => {
+    const deps = dayDeps(DAY);
+    await converse(deps, ['בנימינה אל נהריה', 'last']);
+
+    assert.match(deps.sendCalls[1]!.message, /· Today 22 Jun · last train:\n • 22:47 → 23:52\n/);
+  });
+
+  it('Hebrew: מחר → אחרונה', async () => {
+    const deps = dayDeps(DAY);
+    await converse(deps, ['בנימינה אל נהריה', 'מחר', 'אחרונה']);
+
+    assert.match(deps.sendCalls[2]!.message, /· Tue 23 Jun · last train:/);
+  });
+
+  it('today → last when it already left: says so and offers the next service', async () => {
+    const deps = dayDeps(
+      [
+        ['05:30', '06:40'],
+        ['10:00', '11:10'],
+      ],
+      [['05:21', '06:30']],
+    );
+    await converse(deps, ['בנימינה אל נהריה', 'today', 'last']);
+
+    assert.equal(
+      deps.sendCalls[2]!.message,
+      'No more trains today for Binyamina → Nahariya.\nFirst train after that:\n' +
+        'Binyamina → Nahariya · Tue 23 Jun:\n • 05:21 → 06:30\n\n' +
+        'Refresh, a different date/time, or a new route?',
+    );
+  });
+
+  it('a day with no service is named, never silently rolled over', async () => {
+    // Sat 27 Jun: nothing that day; the API only has Sunday's trains.
+    const deps = dayDeps([], [['05:21', '06:30']]);
+    await converse(deps, ['בנימינה אל נהריה', '27/6', 'all']);
+
+    assert.match(
+      deps.sendCalls[2]!.message,
+      /^No trains on Sat 27 Jun for Binyamina → Nahariya\.\nFirst train after that:\n.*Sun 28 Jun:/,
+    );
+  });
+
+  it('a pick follow-up after results reuses the route and date', async () => {
+    const deps = dayDeps(DAY);
+    await converse(deps, ['בנימינה אל נהריה', 'tomorrow', '17:00', 'first']);
+
+    assert.match(deps.sendCalls[3]!.message, /· Tue 23 Jun · first train:\n • 05:30 → 06:40\n/);
+  });
+
+  it('a lone pick with no active route nudges for a route', async () => {
+    const deps = dayDeps(DAY);
+    await converse(deps, ['last']);
+
+    assert.equal(deps.sendCalls.length, 1);
+    assert.match(deps.sendCalls[0]!.message, /don't have a route in mind/);
+    assert.equal(deps.fetchCalls.length, 0);
+  });
+});

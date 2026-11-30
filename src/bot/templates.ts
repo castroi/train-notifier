@@ -1,3 +1,4 @@
+import type { DayPick } from './datetime.ts';
 import type { BotRoute } from './types.ts';
 
 /**
@@ -164,7 +165,7 @@ export function askDate(): string {
 /** Time prompt. `dayWord` (e.g. "tomorrow") personalises it: "When tomorrow?". */
 export function askTime(dayWord?: string): string {
   const head = dayWord ? `When ${dayWord}?` : 'When?';
-  return `${head}\nnow / custom time (like 7, 19, 12:30)`;
+  return `${head}\nnow / custom time (like 7, 19, 12:30) / first / last / all`;
 }
 
 /** Invalid date input — restate the accepted forms, stay on the step (§6.3). */
@@ -174,7 +175,7 @@ export function badDate(): string {
 
 /** Invalid time input — restate the accepted forms, stay on the step (§6.3). */
 export function badTime(): string {
-  return "That's not a valid time. Type a time like 7:00, 19, or 12:30";
+  return "That's not a valid time. Type a time like 7:00, 19, or 12:30 — or first / last / all";
 }
 
 /** Follow-up nudge shown after every result (§8.5). Advertises refresh in
@@ -193,6 +194,21 @@ export function wizardNoRoute(): string {
   return 'I don\'t have a route in mind — send one like "Afula to Akko" first.';
 }
 
+/** "Today 22 Jun" for the current Jerusalem day, else e.g. "Tue 23 Jun". */
+function dayLabel(when: Date, now: Date): string {
+  const dayMon = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Jerusalem',
+    day: 'numeric',
+    month: 'short',
+  }).format(when); // "22 Jun"
+  if (jerusalemDateStr(when) === jerusalemDateStr(now)) return `Today ${dayMon}`;
+  const weekday = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Jerusalem',
+    weekday: 'short',
+  }).format(when);
+  return `${weekday} ${dayMon}`;
+}
+
 /**
  * Resolved-datetime header for a wizard result (§8.2):
  *   now / day-only → "<label> · Today 22 Jun:" or "<label> · Tue 23 Jun:"
@@ -201,15 +217,7 @@ export function wizardNoRoute(): string {
  * weekday (so tomorrow renders "Tue 23 Jun", per the spec examples).
  */
 export function wizardHeader(label: string, when: Date, now: Date, showTime: boolean): string {
-  const dayMon = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Jerusalem',
-    day: 'numeric',
-    month: 'short',
-  }).format(when); // "22 Jun"
-  const dayPart =
-    jerusalemDateStr(when) === jerusalemDateStr(now)
-      ? `Today ${dayMon}`
-      : `${new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jerusalem', weekday: 'short' }).format(when)} ${dayMon}`;
+  const dayPart = dayLabel(when, now);
   const timePart = showTime
     ? `, ${new Intl.DateTimeFormat('en-GB', {
         timeZone: 'Asia/Jerusalem',
@@ -250,4 +258,54 @@ export function wizardRollover(
   const bullets = lines.map((l) => ` • ${l}`).join('\n');
   const day = jerusalemDateStr(requestedWhen) === jerusalemDateStr(now) ? 'today' : 'that day';
   return `No more trains ${day} for ${label}. Next service:\n${header}\n${bullets}\n\n${resultsNudge()}`;
+}
+
+// ---------------------------------------------------------------------------
+// Day picks — first / last / all trains of a day
+// ---------------------------------------------------------------------------
+
+const PICK_TITLE: Record<DayPick, string> = {
+  first: 'first train',
+  last: 'last train',
+  all: 'all trains',
+};
+
+/**
+ * Result for a day pick:
+ *   "<label> · Tue 1 Dec · last train:" + bullets + the follow-up nudge.
+ * `remainingOnly` (today's "all") titles the list "remaining trains" so it is
+ * not mistaken for the full timetable.
+ */
+export function pickReport(
+  label: string,
+  pick: DayPick,
+  lines: string[],
+  day: Date,
+  now: Date,
+  remainingOnly: boolean,
+): string {
+  const title = pick === 'all' && remainingOnly ? 'remaining trains' : PICK_TITLE[pick];
+  const bullets = lines.map((l) => ` • ${l}`).join('\n');
+  return `${label} · ${dayLabel(day, now)} · ${title}:\n${bullets}\n\n${resultsNudge()}`;
+}
+
+/**
+ * No (more) service on the requested day. Says so explicitly — never shows
+ * another day's trains as if they were the requested day — and offers the
+ * first train of the next service day when the API returned one.
+ */
+export function pickNoService(
+  label: string,
+  day: Date,
+  now: Date,
+  next?: { line: string; day: Date },
+): string {
+  const head =
+    jerusalemDateStr(day) === jerusalemDateStr(now)
+      ? `No more trains today for ${label}.`
+      : `No trains on ${dayLabel(day, now)} for ${label}.`;
+  const nextPart = next
+    ? `\nFirst train after that:\n${label} · ${dayLabel(next.day, now)}:\n • ${next.line}`
+    : '';
+  return `${head}${nextPart}\n\n${resultsNudge()}`;
 }

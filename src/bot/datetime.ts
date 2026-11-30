@@ -9,12 +9,19 @@
  * Accepted tokens (wizard plan §5.3 / §5.4):
  *   date — now | today | tomorrow | D/M | D/M/YYYY   (weekday words are Phase 2)
  *   time — now | HH:MM | bare H/HH (24h)             (no AM/PM)
+ *          | first | last | all                        (day picks)
  */
 
 import { normalize } from './normalize.ts';
 
+/** Day-scoped picks: the day's first train, its last train, or the whole day. */
+export type DayPick = 'first' | 'last' | 'all';
+
 export type DateSlot = { kind: 'now' } | { kind: 'date'; y: number; m: number; d: number };
-export type TimeSlot = { kind: 'now' } | { kind: 'hm'; hh: number; mm: number };
+export type TimeSlot =
+  | { kind: 'now' }
+  | { kind: 'hm'; hh: number; mm: number }
+  | { kind: 'pick'; pick: DayPick };
 
 const TZ = 'Asia/Jerusalem';
 
@@ -24,6 +31,31 @@ const TZ = 'Asia/Jerusalem';
 const NOW_WORDS = new Set(['now', 'עכשיו'].map(normalize));
 const TODAY_WORDS = new Set(['today', 'היום'].map(normalize));
 const TOMORROW_WORDS = new Set(['tomorrow', 'מחר'].map(normalize));
+
+// Day-pick keywords, EN + HE. Hebrew accepts both genders (רכבת is feminine,
+// but people also type the masculine form) and both spellings of "all".
+const PICK_WORDS: ReadonlyMap<string, DayPick> = new Map(
+  (
+    [
+      ['first', 'first'],
+      ['ראשונה', 'first'],
+      ['ראשון', 'first'],
+      ['last', 'last'],
+      ['אחרונה', 'last'],
+      ['אחרון', 'last'],
+      ['all', 'all'],
+      ['full day', 'all'],
+      ['הכל', 'all'],
+      ['הכול', 'all'],
+      ['כל היום', 'all'],
+    ] as const
+  ).map(([w, p]) => [normalize(w), p]),
+);
+
+/** Resolve a day-pick word (first / last / all, EN + HE), or null. */
+export function resolvePick(token: string): DayPick | null {
+  return PICK_WORDS.get(normalize(token)) ?? null;
+}
 
 /** Jerusalem-local Y/M/D for an instant. */
 function jerusalemYMD(at: Date): { y: number; m: number; d: number } {
@@ -110,6 +142,8 @@ export function resolveDate(token: string, now: Date): DateSlot | null {
 export function resolveTime(token: string): TimeSlot | null {
   const t = normalize(token);
   if (NOW_WORDS.has(t)) return { kind: 'now' };
+  const pick = resolvePick(t);
+  if (pick !== null) return { kind: 'pick', pick };
   const hm = t.match(/^(\d{1,2}):(\d{2})$/);
   if (hm) {
     const hh = Number(hm[1]);
@@ -131,8 +165,14 @@ export function resolveTime(token: string): TimeSlot | null {
  *   - date `now`        → `now` (time is irrelevant; the "now" fast path).
  *   - time `now`        → the chosen day at the current Jerusalem HH:MM (§4.4).
  *   - explicit HH:MM    → the chosen day at that Jerusalem wall-clock.
+ *   - day pick          → 00:00 of the chosen day (a `now` date means today), so
+ *                         the fetch covers the whole service day.
  */
 export function combine(date: DateSlot, time: TimeSlot, now: Date): Date {
+  if (time.kind === 'pick') {
+    const day = date.kind === 'now' ? jerusalemYMD(now) : date;
+    return jerusalemWallClockToDate(day.y, day.m, day.d, 0, 0);
+  }
   if (date.kind === 'now') return now;
   const { hh, mm } = time.kind === 'now' ? jerusalemHM(now) : { hh: time.hh, mm: time.mm };
   return jerusalemWallClockToDate(date.y, date.m, date.d, hh, mm);

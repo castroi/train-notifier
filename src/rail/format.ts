@@ -123,6 +123,50 @@ export function extractTrains(
   return summaries;
 }
 
+/**
+ * Summarise every travel in the response, unfiltered, with `dayNote` relative
+ * to `refMs`. Used for day timetables (first / last / all), where a train that
+ * already left must still count as the day's first train.
+ */
+export function summarizeAll(result: RailApiGetRoutesResult, refMs: number): TrainSummary[] {
+  const summaries: TrainSummary[] = [];
+  for (const travel of result.result.travels) {
+    const firstTrain: Train | undefined = travel.trains[0];
+    if (!firstTrain) continue;
+    const departMs = new Date(travel.departureTime).getTime();
+    summaries.push({
+      departHHMM: toJerusalemHHMM(travel.departureTime),
+      arriveHHMM: toJerusalemHHMM(travel.arrivalTime),
+      delayMin: firstTrain.trainPosition?.calcDiffMinutes ?? 0,
+      platform: firstTrain.originPlatform,
+      dayNote: dayNoteFor(departMs, refMs),
+      departEpoch: departMs,
+    });
+  }
+  return summaries;
+}
+
+/** Trains departing within this window of "now" keep their live status. */
+const LIVE_WINDOW_MS = 60 * 60_000;
+
+/**
+ * Compact line for day lists (first / last / all): plain "HH:MM → HH:MM".
+ * Live status and platform only mean something for a train about to leave, so
+ * trains within an hour of `nowMs` get the full line (minus the day marker —
+ * the header already names the day); a past departure is tagged "departed".
+ */
+export function formatCompactLine(summary: TrainSummary, nowMs: number): string {
+  const { departHHMM, arriveHHMM, delayMin, departEpoch } = summary;
+  const base = `${departHHMM} → ${arriveHHMM}`;
+  if (!Number.isFinite(departEpoch)) return base;
+  const actualMs = departEpoch + Math.max(delayMin, 0) * 60_000;
+  if (actualMs < nowMs - PAST_GRACE_MS) return `${base} · departed`;
+  if (departEpoch - nowMs <= LIVE_WINDOW_MS) {
+    return formatTrainLine({ ...summary, dayNote: '' });
+  }
+  return base;
+}
+
 export function formatTrainLine(summary: TrainSummary): string {
   const { departHHMM, arriveHHMM, delayMin, platform, dayNote } = summary;
 

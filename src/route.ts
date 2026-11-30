@@ -17,7 +17,16 @@
  */
 
 import type { ConversationStore, PendingFlow } from './bot/conversation.ts';
-import { combine, type DateSlot, describeDay, resolveDate, resolveTime } from './bot/datetime.ts';
+import {
+  combine,
+  type DateSlot,
+  type DayPick,
+  describeDay,
+  resolveDate,
+  resolvePick,
+  resolveTime,
+  type TimeSlot,
+} from './bot/datetime.ts';
 import { normalize } from './bot/normalize.ts';
 import {
   askDate,
@@ -42,7 +51,17 @@ export type RouteOutcome =
   | { kind: 'reply'; text: string }
   // A fully-resolved route + departure datetime; the pipeline fetches & formats.
   // `isNow` selects the day-only header (the "now" fast path skips the time).
-  | { kind: 'results'; fromId: number; toId: number; label: string; when: Date; isNow: boolean }
+  // `pick` (first / last / all) asks for that day's trains; `when` is then 00:00
+  // of the requested day. Absent for an ordinary next-trains query.
+  | {
+      kind: 'results';
+      fromId: number;
+      toId: number;
+      label: string;
+      when: Date;
+      isNow: boolean;
+      pick?: DayPick;
+    }
   | { kind: 'breakout'; text: string }; // reserved/control word during a flow → run core path
 
 type Role = 'origin' | 'destination';
@@ -390,8 +409,9 @@ function results(
   slots: { originId: number; destId: number; routeLabel: string },
   when: Date,
   isNow: boolean,
+  time?: TimeSlot,
 ): RouteOutcome {
-  return {
+  const out: RouteOutcome = {
     kind: 'results',
     fromId: slots.originId,
     toId: slots.destId,
@@ -399,6 +419,8 @@ function results(
     when,
     isNow,
   };
+  if (time?.kind === 'pick') out.pick = time.pick;
+  return out;
 }
 
 /**
@@ -417,7 +439,7 @@ function refreshResults(
   const date = flow.slotDate ?? { kind: 'now' };
   const time = flow.slotTime ?? { kind: 'now' };
   saveFlow(sender, store, { awaiting: 'results', ...slots, slotDate: date, slotTime: time });
-  return results(slots, combine(date, time, now), date.kind === 'now');
+  return results(slots, combine(date, time, now), date.kind === 'now', time);
 }
 
 /** A concrete calendar date for carry-over: the stored date, else today. */
@@ -444,6 +466,15 @@ function handleDate(
     return { kind: 'reply', text: customAskRoute() };
   }
   const slots = routeSlots(flow);
+  // Shorthand: a day pick at the date step means today ("last" → tonight's
+  // last train in one message). The header names the day, so it is visible.
+  const pick = resolvePick(text);
+  if (pick !== null) {
+    const today = resolveDate('today', now) as DateSlot; // 'today' always yields a date
+    const time: TimeSlot = { kind: 'pick', pick };
+    saveFlow(sender, store, { awaiting: 'results', ...slots, slotDate: today, slotTime: time });
+    return results(slots, combine(today, time, now), false, time);
+  }
   const date = resolveDate(text, now);
   if (date === null) {
     return { kind: 'reply', text: badDate() }; // stay on the step (§6.2)
@@ -484,7 +515,7 @@ function handleTime(
   }
   const date = carryDate(flow, now); // slotDate is set at the date step
   saveFlow(sender, store, { awaiting: 'results', ...slots, slotDate: date, slotTime: time });
-  return results(slots, combine(date, time, now), false);
+  return results(slots, combine(date, time, now), false, time);
 }
 
 function handleResults(
@@ -504,17 +535,19 @@ function handleResults(
   // Lone date → keep the last time (or "now" if the last query was a now-query).
   const date = resolveDate(text, now);
   if (date !== null) {
-    const time = flow.slotTime ?? { kind: 'now' };
+    // "now" always means the next trains from now, even after a day pick.
+    const time: TimeSlot =
+      date.kind === 'now' ? { kind: 'now' } : (flow.slotTime ?? { kind: 'now' });
     saveFlow(sender, store, { awaiting: 'results', ...slots, slotDate: date, slotTime: time });
-    return results(slots, combine(date, time, now), date.kind === 'now');
+    return results(slots, combine(date, time, now), date.kind === 'now', time);
   }
 
-  // Lone time → keep the last date.
+  // Lone time (or day pick) → keep the last date.
   const time = resolveTime(text);
   if (time !== null) {
     const date2 = carryDate(flow, now);
     saveFlow(sender, store, { awaiting: 'results', ...slots, slotDate: date2, slotTime: time });
-    return results(slots, combine(date2, time, now), false);
+    return results(slots, combine(date2, time, now), false, time);
   }
 
   // Unrecognised — nudge again (§4.5).

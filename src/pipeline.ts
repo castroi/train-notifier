@@ -8,7 +8,7 @@
  */
 
 import type { ConversationStore } from './bot/conversation.ts';
-import { resolveDate, resolveTime } from './bot/datetime.ts';
+import { type DayPick, resolveDate, resolveTime } from './bot/datetime.ts';
 import { normalize } from './bot/normalize.ts';
 import { parseInput, resolveEager } from './bot/parse.ts';
 import {
@@ -17,6 +17,8 @@ import {
   menu,
   noTrains,
   outage,
+  pickNoService,
+  pickReport,
   routeReport,
   wizardNoRoute,
   wizardReport,
@@ -29,7 +31,12 @@ import type { Counters } from './core/counters.ts';
 import type { DedupCache } from './core/dedup.ts';
 import { dedupKey } from './core/dedup.ts';
 import type { RateLimiter } from './core/ratelimit.ts';
-import { extractTrains, formatTrainLine } from './rail/format.ts';
+import {
+  extractTrains,
+  formatCompactLine,
+  formatTrainLine,
+  summarizeAll,
+} from './rail/format.ts';
 import type { RailApiGetRoutesResult } from './rail/types.ts';
 import {
   beginRoute,
@@ -172,6 +179,63 @@ export async function trainLinesFor(
   return { lines: trains.map(formatTrainLine), firstDayNote: trains[0]?.dayNote ?? '' };
 }
 
+/** "YYYY-MM-DD" for an instant, in Asia/Jerusalem. */
+function jerusalemYMD(d: Date): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jerusalem',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d);
+}
+
+/**
+ * Build the reply for a day pick (first / last / all) from one rail response.
+ * `day` is 00:00 of the requested Jerusalem day; the API returns that whole day
+ * plus the next service day, so one fetch covers every case.
+ *
+ *   first — the day's first train (tagged "departed" if it already left today).
+ *   last  — the day's last train; today, if it already left → "no more trains".
+ *   all   — the whole day; for today only the trains still to come.
+ * An empty result never rolls over silently: it says there is no (more)
+ * service that day and offers the next service day's first train.
+ */
+export function pickMessage(
+  result: RailApiGetRoutesResult,
+  label: string,
+  pick: DayPick,
+  day: Date,
+  now: Date,
+): string {
+  const nowMs = now.getTime();
+  const isToday = jerusalemYMD(day) === jerusalemYMD(now);
+  const timetable = summarizeAll(result, day.getTime());
+  const dayTrains = timetable.filter((t) => t.dayNote === '');
+  // Today's catchable trains (live-position aware, like the next-trains path).
+  const remaining = isToday
+    ? extractTrains(result, Number.POSITIVE_INFINITY, nowMs).filter((t) => t.dayNote === '')
+    : dayTrains;
+
+  let chosen: typeof dayTrains;
+  if (pick === 'first') {
+    chosen = dayTrains.slice(0, 1);
+  } else if (pick === 'last') {
+    chosen = remaining.length > 0 ? dayTrains.slice(-1) : [];
+  } else {
+    chosen = remaining;
+  }
+
+  if (chosen.length === 0) {
+    const later = timetable.find((t) => t.dayNote !== '' && Number.isFinite(t.departEpoch));
+    const next = later
+      ? { line: formatCompactLine(later, nowMs), day: new Date(later.departEpoch) }
+      : undefined;
+    return pickNoService(label, day, now, next);
+  }
+  const lines = chosen.map((t) => formatCompactLine(t, nowMs));
+  return pickReport(label, pick, lines, day, now, isToday);
+}
+
 /**
  * Full on-demand pipeline (plan §16.1).
  *
@@ -238,6 +302,12 @@ export async function handleMessage(
       try {
         await withDeadline(async (signal) => {
           const result = await deps.fetchRoutes(outcome.fromId, outcome.toId, outcome.when, signal);
+          if (outcome.pick !== undefined) {
+            const text = pickMessage(result, outcome.label, outcome.pick, outcome.when, now);
+            await deps.send(botNumber, sender, text, signal);
+            deps.counters.record(CUSTOM_KEY, 'success');
+            return;
+          }
           // Filter relative to the requested instant so "no trains left today"
           // surfaces as a next-day (dayNote) rollover.
           const trains = extractTrains(result, CUSTOM_ROUTE_COUNT, outcome.when.getTime());
