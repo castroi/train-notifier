@@ -103,12 +103,15 @@ export function resolveDate(token: string, now: Date): DateSlot | null {
   if (TOMORROW_WORDS.has(t)) {
     return { kind: 'date', ...jerusalemYMD(new Date(now.getTime() + 86_400_000)) };
   }
-  // D/M or D/M/YYYY — year defaults to the current Jerusalem year.
+  // D/M or D/M/YYYY. Without a year, the next occurrence: the current
+  // Jerusalem year, or next year once that day has passed (1/1 in December).
   const m = t.match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?$/);
   if (m) {
     const d = Number(m[1]);
     const mon = Number(m[2]);
-    const y = m[3] ? Number(m[3]) : jerusalemYMD(now).y;
+    const today = jerusalemYMD(now);
+    let y = m[3] ? Number(m[3]) : today.y;
+    if (!m[3] && (mon < today.m || (mon === today.m && d < today.d))) y += 1;
     // Reject impossible calendar dates (31/2 would otherwise roll into March)
     // and years outside the timetable's range (Date.UTC maps 0–99 to 19xx).
     if (y < MIN_YEAR || y > MAX_YEAR) return null;
