@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { extractTrains, formatTrainLine } from './format.ts';
+import {
+  extractTrains,
+  formatCompactLine,
+  formatTrainLine,
+  isDeparted,
+  summarizeAll,
+  type TrainSummary,
+} from './format.ts';
 import type { RailApiGetRoutesResult } from './types.ts';
 
 function makeResult(
@@ -440,6 +447,57 @@ describe('extractTrains', () => {
     const t = extractTrains(r, 3, now);
     assert.equal(t.length, 1);
     assert.equal(t[0].dayNote, 'tomorrow');
+  });
+});
+
+describe('formatCompactLine', () => {
+  const DEP = Date.UTC(2026, 5, 22, 16, 0, 0); // 19:00 Jerusalem
+  const train: TrainSummary = {
+    departHHMM: '19:00',
+    arriveHHMM: '20:05',
+    delayMin: 0,
+    platform: 3,
+    dayNote: 'tomorrow',
+    departEpoch: DEP,
+  };
+
+  it('a train more than an hour away is plain times only', () => {
+    assert.equal(formatCompactLine(train, DEP - 2 * 3_600_000), '19:00 → 20:05');
+  });
+
+  it('a train within the hour keeps live status and platform, not the day note', () => {
+    assert.equal(
+      formatCompactLine({ ...train, delayMin: 4 }, DEP - 30 * 60_000),
+      '19:00 → 20:05 · +4 min · plat 3',
+    );
+  });
+
+  it('a departed train is tagged "departed"', () => {
+    assert.equal(formatCompactLine(train, DEP + 10 * 60_000), '19:00 → 20:05 · departed');
+  });
+
+  it('departed is judged by the scheduled time, ignoring any delay', () => {
+    const late = { ...train, delayMin: 15 };
+    assert.equal(formatCompactLine(late, DEP + 10 * 60_000), '19:00 → 20:05 · departed');
+    assert.equal(isDeparted(late, DEP + 10 * 60_000), true);
+    assert.equal(isDeparted(late, DEP + 30_000), false); // inside the 1-minute grace
+  });
+});
+
+describe('summarizeAll', () => {
+  it('keeps trains that already left (no past filtering)', () => {
+    const result = makeResult({
+      departureTime: '2026-06-22T07:30:00+03:00',
+      arrivalTime: '2026-06-22T08:15:00+03:00',
+      calcDiffMinutes: 0,
+    });
+    const far = new Date('2026-06-22T00:00:00+03:00').getTime();
+    const later = new Date('2026-06-22T23:00:00+03:00').getTime();
+    assert.equal(extractTrains(result, 5, later).length, 0);
+    const all = summarizeAll(result, far);
+    assert.equal(all.length, 1);
+    assert.equal(all[0]!.departHHMM, '07:30');
+    assert.equal(all[0]!.dayNote, '');
   });
 });
 

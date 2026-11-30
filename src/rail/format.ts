@@ -31,7 +31,7 @@ function toJerusalemHHMM(timeStr: unknown): string {
 }
 
 /** "YYYY-MM-DD" for an epoch, in Asia/Jerusalem. */
-function jerusalemDateStr(ms: number): string {
+export function jerusalemDateStr(ms: number): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Jerusalem',
     year: 'numeric',
@@ -146,6 +146,59 @@ export function extractTrains(
   }
 
   return summaries;
+}
+
+/**
+ * Summarise every travel in the response, unfiltered, with `dayNote` relative
+ * to `refMs`. Used for day timetables (first / last / all), where a train that
+ * already left must still count as the day's first train.
+ */
+export function summarizeAll(result: RailApiGetRoutesResult, refMs: number): TrainSummary[] {
+  const summaries: TrainSummary[] = [];
+  for (const travel of result.result.travels) {
+    const firstTrain: Train | undefined = travel.trains[0];
+    if (!firstTrain) continue;
+    const departMs = new Date(travel.departureTime).getTime();
+    if (!Number.isFinite(departMs)) continue; // same rule as extractTrains
+    summaries.push({
+      departHHMM: toJerusalemHHMM(travel.departureTime),
+      arriveHHMM: toJerusalemHHMM(travel.arrivalTime),
+      delayMin: safeDelay(firstTrain.trainPosition?.calcDiffMinutes),
+      platform: safePlatform(firstTrain.originPlatform),
+      dayNote: dayNoteFor(departMs, refMs),
+      departEpoch: departMs,
+    });
+  }
+  return summaries;
+}
+
+/** Trains departing within this window of "now" keep their live status. */
+const LIVE_WINDOW_MS = 60 * 60_000;
+
+/**
+ * Day lists (first / last / all) decide "departed" from the scheduled departure
+ * alone — no delay, no live position — so a train is never both listed as
+ * remaining and tagged departed. (The next-trains path keeps its live filter.)
+ */
+export function isDeparted(summary: TrainSummary, nowMs: number): boolean {
+  return Number.isFinite(summary.departEpoch) && summary.departEpoch < nowMs - PAST_GRACE_MS;
+}
+
+/**
+ * Compact line for day lists (first / last / all): plain "HH:MM → HH:MM".
+ * Live status and platform only mean something for a train about to leave, so
+ * trains within an hour of `nowMs` get the full line (minus the day marker —
+ * the header already names the day); a departed train is tagged "departed".
+ */
+export function formatCompactLine(summary: TrainSummary, nowMs: number): string {
+  const { departHHMM, arriveHHMM, departEpoch } = summary;
+  const base = `${departHHMM} → ${arriveHHMM}`;
+  if (!Number.isFinite(departEpoch)) return base;
+  if (isDeparted(summary, nowMs)) return `${base} · departed`;
+  if (departEpoch - nowMs <= LIVE_WINDOW_MS) {
+    return formatTrainLine({ ...summary, dayNote: '' });
+  }
+  return base;
 }
 
 export function formatTrainLine(summary: TrainSummary): string {

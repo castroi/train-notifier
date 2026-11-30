@@ -8,15 +8,17 @@
  */
 
 import type { ConversationStore } from './bot/conversation.ts';
-import { resolveDate, resolveTime } from './bot/datetime.ts';
+import { combine, type DayPick, resolveDate, resolveTime } from './bot/datetime.ts';
 import { normalize } from './bot/normalize.ts';
-import { parseInput, resolveEager } from './bot/parse.ts';
+import { parseInput, parseSavedPick, resolveEager } from './bot/parse.ts';
 import {
   customNoTrains,
   eagerGreeting,
   menu,
   noTrains,
   outage,
+  pickNoService,
+  pickReport,
   routeReport,
   wizardNoRoute,
   wizardReport,
@@ -29,7 +31,14 @@ import type { Counters } from './core/counters.ts';
 import type { DedupCache } from './core/dedup.ts';
 import { dedupKey } from './core/dedup.ts';
 import type { RateLimiter } from './core/ratelimit.ts';
-import { extractTrains, formatTrainLine } from './rail/format.ts';
+import {
+  extractTrains,
+  formatCompactLine,
+  formatTrainLine,
+  isDeparted,
+  jerusalemDateStr,
+  summarizeAll,
+} from './rail/format.ts';
 import type { RailApiGetRoutesResult } from './rail/types.ts';
 import {
   beginRoute,
@@ -43,6 +52,12 @@ import type { IncomingMessage } from './signal/types.ts';
 
 /** Custom on-demand routes always return 5 upcoming trains (spec §1). */
 const CUSTOM_ROUTE_COUNT = 5;
+
+/**
+ * Most lines in a day-pick reply. A real day is ~60–100 trains; this only bounds
+ * a broken or hostile rail response so it cannot build a huge Signal message.
+ */
+const MAX_PICK_LINES = 150;
 
 /** Keywords that enter custom-route mode when no flow is pending (spec §7: "0"). */
 const CUSTOM_ENTRY = new Set(['0', 'other']);
@@ -173,6 +188,58 @@ export async function trainLinesFor(
 }
 
 /**
+ * Build the reply for a day pick (first / last / all) from one rail response.
+ * `day` is 00:00 of the requested Jerusalem day; the API returns that whole day
+ * plus the next service day, so one fetch covers every case.
+ *
+ * A train belongs to the calendar day it departs on: a 00:20 train is the next
+ * day's first train, never tonight's last. "Departed" is judged from the
+ * scheduled departure only (see isDeparted).
+ *
+ *   first — the day's first train (tagged "departed" if it already left today).
+ *   last  — the day's last train; today, if it already left → "no more trains".
+ *   all   — the whole day; for today only the trains still to come.
+ * An empty result never rolls over silently: it says there is no (more)
+ * service that day and offers the next service day's first train.
+ */
+export function pickMessage(
+  result: RailApiGetRoutesResult,
+  label: string,
+  pick: DayPick,
+  day: Date,
+  now: Date,
+): string {
+  const nowMs = now.getTime();
+  const isToday = jerusalemDateStr(day.getTime()) === jerusalemDateStr(nowMs);
+  const timetable = summarizeAll(result, day.getTime());
+  const dayTrains = timetable.filter((t) => t.dayNote === '');
+  const remaining = isToday ? dayTrains.filter((t) => !isDeparted(t, nowMs)) : dayTrains;
+
+  let chosen: typeof dayTrains;
+  if (pick === 'first') {
+    chosen = dayTrains.slice(0, 1);
+  } else if (pick === 'last') {
+    chosen = remaining.slice(-1); // today: empty once the last train has left
+  } else {
+    chosen = remaining;
+  }
+
+  if (chosen.length === 0) {
+    // The next service is strictly after the requested day (never an earlier one).
+    const later = timetable.find(
+      (t) => t.dayNote !== '' && Number.isFinite(t.departEpoch) && t.departEpoch > day.getTime(),
+    );
+    const next = later
+      ? { line: formatCompactLine(later, nowMs), day: new Date(later.departEpoch) }
+      : undefined;
+    return pickNoService(label, day, now, next);
+  }
+  const lines = chosen.slice(0, MAX_PICK_LINES).map((t) => formatCompactLine(t, nowMs));
+  if (chosen.length > MAX_PICK_LINES) lines.push(`…and ${chosen.length - MAX_PICK_LINES} more`);
+  return pickReport(label, pick, lines, day, now, isToday);
+}
+
+/**
  * Full on-demand pipeline (plan §16.1).
  *
  * Steps:
@@ -220,6 +287,9 @@ export async function handleMessage(
   // and the matcher runs Levenshtein × all stations synchronously on the event
   // loop, so an oversized message must not be allowed to stall the Pi.
   let coreBody = (msg.body ?? '').slice(0, MAX_BODY_LEN);
+  // "home all" / "work tomorrow last": a saved route with a day pick. Like a
+  // bare saved route, it is always honoured — it ends any custom flow.
+  const savedPick = parseSavedPick(coreBody, botRoutes, now);
   if (deps.conversation) {
     const store = deps.conversation;
 
@@ -238,6 +308,12 @@ export async function handleMessage(
       try {
         await withDeadline(async (signal) => {
           const result = await deps.fetchRoutes(outcome.fromId, outcome.toId, outcome.when, signal);
+          if (outcome.pick !== undefined) {
+            const text = pickMessage(result, outcome.label, outcome.pick, outcome.when, now);
+            await deps.send(botNumber, sender, text, signal);
+            deps.counters.record(CUSTOM_KEY, 'success');
+            return;
+          }
           // Filter relative to the requested instant so "no trains left today"
           // surfaces as a next-day (dayNote) rollover.
           const trains = extractTrains(result, CUSTOM_ROUTE_COUNT, outcome.when.getTime());
@@ -274,7 +350,9 @@ export async function handleMessage(
     };
 
     const flow = store.get(sender);
-    if (flow) {
+    if (savedPick !== null) {
+      store.clear(sender); // served by the core path below
+    } else if (flow) {
       const outcome = continueRoute(coreBody, sender, flow, store, now);
       if (outcome.kind === 'breakout') {
         // Reserved/control word during a flow → fall through to the core path.
@@ -321,7 +399,18 @@ export async function handleMessage(
   async function fetchAndSend(signal: AbortSignal): Promise<void> {
     let message: string;
 
-    if (parsed.kind === 'route') {
+    if (savedPick !== null) {
+      const configRoute = config.routes.find((r) => r.key === savedPick.route.key);
+      if (!configRoute) {
+        message = outage();
+      } else {
+        servedRouteKey = configRoute.key;
+        const { pick } = savedPick;
+        const day = combine(savedPick.date, { kind: 'pick', pick }, now);
+        const result = await deps.fetchRoutes(configRoute.from_id, configRoute.to_id, day, signal);
+        message = pickMessage(result, configRoute.label_en, pick, day, now);
+      }
+    } else if (parsed.kind === 'route') {
       const configRoute = config.routes.find((r) => r.key === parsed.route.key);
       if (!configRoute) {
         // Should never happen if botRoutes and config.routes are in sync.

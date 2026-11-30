@@ -5,6 +5,7 @@ import {
   type DateSlot,
   describeDay,
   resolveDate,
+  resolvePick,
   resolveTime,
   type TimeSlot,
 } from './datetime.ts';
@@ -145,6 +146,64 @@ describe('describeDay', () => {
 
   it('labels any other day "on D/M"', () => {
     assert.equal(describeDay({ kind: 'date', y: 2026, m: 9, d: 17 }, NOW), 'on 17/9');
+  });
+});
+
+describe('day picks', () => {
+  it('resolvePick accepts English and Hebrew words', () => {
+    assert.equal(resolvePick('first'), 'first');
+    assert.equal(resolvePick('LAST'), 'last');
+    assert.equal(resolvePick('all'), 'all');
+    assert.equal(resolvePick('full day'), 'all');
+    assert.equal(resolvePick('all day'), 'all');
+    assert.equal(resolvePick('ראשונה'), 'first');
+    assert.equal(resolvePick('אחרונה'), 'last');
+    assert.equal(resolvePick('אחרון'), 'last');
+    assert.equal(resolvePick('הכל'), 'all');
+    assert.equal(resolvePick('הכול'), 'all');
+    assert.equal(resolvePick(' כל  היום '), 'all');
+  });
+
+  it('resolvePick tolerates the bidi marks Hebrew keyboards add', () => {
+    assert.equal(resolvePick('\u200fאחרונה\u200f'), 'last');
+  });
+
+  it('masculine ראשון is not a pick (it also means Sunday / Rishon)', () => {
+    assert.equal(resolvePick('ראשון'), null);
+  });
+
+  it('resolvePick rejects other words', () => {
+    assert.equal(resolvePick('lastly'), null);
+    assert.equal(resolvePick('tomorrow'), null);
+    assert.equal(resolvePick('7'), null);
+  });
+
+  it('resolveTime returns a pick slot', () => {
+    assert.deepEqual(resolveTime('last'), { kind: 'pick', pick: 'last' });
+    assert.deepEqual(resolveTime('ראשונה'), { kind: 'pick', pick: 'first' });
+    assert.deepEqual(resolveTime('all'), { kind: 'pick', pick: 'all' });
+  });
+
+  it('resolveDate does not treat picks as dates', () => {
+    assert.equal(resolveDate('last', NOW), null);
+  });
+
+  it('combine with a pick → 00:00 of the chosen day', () => {
+    const date: DateSlot = { kind: 'date', y: 2026, m: 6, d: 23 };
+    assert.equal(jeru(combine(date, { kind: 'pick', pick: 'last' }, NOW)), '23/06/2026 00:00');
+  });
+
+  it('combine with a "now" date and a pick → 00:00 today', () => {
+    assert.equal(
+      jeru(combine({ kind: 'now' }, { kind: 'pick', pick: 'all' }, NOW)),
+      '22/06/2026 00:00',
+    );
+  });
+
+  it('combine with a pick on a winter date → 00:00 local (UTC+2)', () => {
+    const date: DateSlot = { kind: 'date', y: 2026, m: 12, d: 1 };
+    const out = combine(date, { kind: 'pick', pick: 'first' }, NOW);
+    assert.equal(out.getTime(), Date.UTC(2026, 10, 30, 22, 0, 0));
   });
 });
 

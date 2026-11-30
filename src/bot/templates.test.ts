@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   askTime,
+  pickNoService,
+  pickReport,
   refreshNotReady,
   resultsNudge,
   routeReport,
@@ -52,11 +54,14 @@ function juneAt(day: number, hh: number, mm = 0): Date {
 
 describe('askTime', () => {
   it('personalises the prompt with a day word', () => {
-    assert.equal(askTime('tomorrow'), 'When tomorrow?\nnow / custom time (like 7, 19, 12:30)');
+    assert.equal(
+      askTime('tomorrow'),
+      'When tomorrow?\nnow / custom time (like 7, 19, 12:30) / first / last / all',
+    );
   });
 
   it('falls back to a generic prompt with no day word', () => {
-    assert.equal(askTime(), 'When?\nnow / custom time (like 7, 19, 12:30)');
+    assert.equal(askTime(), 'When?\nnow / custom time (like 7, 19, 12:30) / first / last / all');
   });
 });
 
@@ -120,6 +125,52 @@ describe('resultsNudge', () => {
 describe('refreshNotReady', () => {
   it('tells the user to finish choosing a route first', () => {
     assert.equal(refreshNotReady(), 'Finish choosing your route first.');
+  });
+});
+
+describe('pickReport', () => {
+  // 2026-06-20 00:00 Jerusalem = Sat 20 Jun (tomorrow relative to NOW).
+  const SAT = new Date('2026-06-19T21:00:00Z');
+
+  it('titles a first/last pick and names the day', () => {
+    const out = pickReport('Haifa → Afula', 'last', ['22:47 → 23:52'], SAT, NOW, false);
+    assert.equal(
+      out,
+      'Haifa → Afula · Sat 20 Jun · last train:\n • 22:47 → 23:52\n\n' + resultsNudge(),
+    );
+  });
+
+  it('titles a whole other day "all trains"', () => {
+    const out = pickReport('Haifa → Afula', 'all', ['05:30 → 06:40'], SAT, NOW, false);
+    assert.match(out, /^Haifa → Afula · Sat 20 Jun · all trains:/);
+  });
+
+  it('titles today\'s list "remaining trains"', () => {
+    const out = pickReport('Haifa → Afula', 'all', ['12:30 → 13:40'], NOW, NOW, true);
+    assert.match(out, /^Haifa → Afula · Today 19 Jun · remaining trains:/);
+  });
+});
+
+describe('pickNoService', () => {
+  const SAT = new Date('2026-06-19T21:00:00Z'); // Sat 20 Jun 00:00 Jerusalem
+  const SUN_0530 = new Date('2026-06-21T02:30:00Z'); // Sun 21 Jun 05:30 Jerusalem
+
+  it('today with nothing left says "no more trains today" and offers the next train', () => {
+    const out = pickNoService('Haifa → Afula', NOW, NOW, {
+      line: '05:30 → 06:40',
+      day: SUN_0530,
+    });
+    assert.equal(
+      out,
+      'No more trains today for Haifa → Afula.\nFirst train after that:\n' +
+        'Haifa → Afula · Sun 21 Jun:\n • 05:30 → 06:40\n\n' +
+        resultsNudge(),
+    );
+  });
+
+  it('another day names that day explicitly', () => {
+    const out = pickNoService('Haifa → Afula', SAT, NOW);
+    assert.equal(out, `No trains on Sat 20 Jun for Haifa → Afula.\n\n${resultsNudge()}`);
   });
 });
 

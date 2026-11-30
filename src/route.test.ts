@@ -539,3 +539,93 @@ describe('isRefreshWord', () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// Day picks — first / last / all
+// ---------------------------------------------------------------------------
+
+describe('wizard day picks', () => {
+  // 00:00 Jerusalem (IDT, UTC+3) on 22 / 23 Jun 2026.
+  const TODAY_0000 = Date.UTC(2026, 5, 21, 21, 0, 0);
+  const TOMORROW_0000 = Date.UTC(2026, 5, 22, 21, 0, 0);
+
+  function expectPick(o: ReturnType<typeof beginRoute>, pick: string, whenMs: number): void {
+    assert.equal(o.kind, 'results');
+    if (o.kind !== 'results') return;
+    assert.equal(o.pick, pick);
+    assert.equal(o.when.getTime(), whenMs);
+    assert.equal(o.isNow, false);
+  }
+
+  it('a pick at the time step asks for that day from 00:00', () => {
+    const store = createConversationStore();
+    atDateStep(store);
+    reply(continueRoute('tomorrow', U, getFlow(store), store, NOW));
+    expectPick(continueRoute('last', U, getFlow(store), store, NOW), 'last', TOMORROW_0000);
+    const f = getFlow(store);
+    assert.equal(f.awaiting, 'results');
+    assert.deepEqual(f.slotTime, { kind: 'pick', pick: 'last' });
+  });
+
+  it('Hebrew picks work at the time step', () => {
+    const store = createConversationStore();
+    atDateStep(store);
+    reply(continueRoute('מחר', U, getFlow(store), store, NOW));
+    expectPick(continueRoute('ראשונה', U, getFlow(store), store, NOW), 'first', TOMORROW_0000);
+  });
+
+  it('a pick at the date step is shorthand for today', () => {
+    const store = createConversationStore();
+    atDateStep(store);
+    expectPick(continueRoute('last', U, getFlow(store), store, NOW), 'last', TODAY_0000);
+    assert.deepEqual(getFlow(store).slotDate, { kind: 'date', y: 2026, m: 6, d: 22 });
+  });
+
+  it('a pick after results keeps the last date', () => {
+    const store = createConversationStore();
+    atDateStep(store);
+    reply(continueRoute('tomorrow', U, getFlow(store), store, NOW));
+    continueRoute('17:00', U, getFlow(store), store, NOW);
+    expectPick(continueRoute('all', U, getFlow(store), store, NOW), 'all', TOMORROW_0000);
+  });
+
+  it('a lone date after a pick keeps the pick', () => {
+    const store = createConversationStore();
+    atDateStep(store);
+    continueRoute('last', U, getFlow(store), store, NOW); // today's last
+    expectPick(continueRoute('tomorrow', U, getFlow(store), store, NOW), 'last', TOMORROW_0000);
+  });
+
+  it('a clock time after a pick goes back to next trains', () => {
+    const store = createConversationStore();
+    atDateStep(store);
+    continueRoute('last', U, getFlow(store), store, NOW);
+    const out = continueRoute('17:00', U, getFlow(store), store, NOW);
+    assert.equal(out.kind, 'results');
+    if (out.kind !== 'results') return;
+    assert.equal(out.pick, undefined);
+    assert.equal(out.when.getTime(), Date.UTC(2026, 5, 22, 14, 0, 0));
+  });
+
+  it('"now" after a pick means the next trains from now', () => {
+    const store = createConversationStore();
+    atDateStep(store);
+    continueRoute('first', U, getFlow(store), store, NOW);
+    assert.deepEqual(continueRoute('now', U, getFlow(store), store, NOW), {
+      kind: 'results',
+      fromId: 2800,
+      toId: 1600,
+      label: 'Binyamina → Nahariya',
+      when: NOW,
+      isNow: true,
+    });
+  });
+
+  it('refresh replays the pick', () => {
+    const store = createConversationStore();
+    atDateStep(store);
+    reply(continueRoute('tomorrow', U, getFlow(store), store, NOW));
+    continueRoute('all', U, getFlow(store), store, NOW);
+    expectPick(continueRoute('refresh', U, getFlow(store), store, NOW), 'all', TOMORROW_0000);
+  });
+});
