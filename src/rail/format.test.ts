@@ -452,23 +452,31 @@ describe('extractTrains — untrusted rail values', () => {
     return out[0]!;
   }
 
-  it('a non-date time keeps a valid leading HH:MM', () => {
-    const t = only(makeResult({ departureTime: '07:30:00', arrivalTime: '08:15:00' }));
-    assert.equal(t.departHHMM, '07:30');
+  const DEP = '2026-06-22T07:30:00+03:00';
+
+  it('a train whose departure time cannot be parsed is dropped', () => {
+    for (const bad of ['07:30:00', '\u202e\u0007XYZ', '']) {
+      assert.equal(extractTrains(makeResult({ departureTime: bad }), 5, NOW).length, 0, bad);
+    }
+    const obj = makeResult({});
+    (obj.result.travels[0] as { departureTime: unknown }).departureTime = { evil: true };
+    assert.equal(extractTrains(obj, 5, NOW).length, 0);
+  });
+
+  it('a non-date arrival keeps a valid leading HH:MM', () => {
+    const t = only(makeResult({ departureTime: DEP, arrivalTime: '08:15:00' }));
     assert.equal(t.arriveHHMM, '08:15');
   });
 
-  it('garbage or control characters become "--:--", never echoed', () => {
-    const t = only(makeResult({ departureTime: '\u202e\u0007XYZ', arrivalTime: '99:99' }));
-    assert.equal(t.departHHMM, '--:--');
-    assert.equal(t.arriveHHMM, '--:--');
-  });
-
-  it('a non-string time becomes "--:--"', () => {
-    const result = makeResult({});
-    (result.result.travels[0] as { departureTime: unknown }).departureTime = { evil: true };
-    const out = extractTrains(result, 5, NOW);
-    assert.equal(out[0]!.departHHMM, '--:--');
+  it('a garbage arrival becomes "--:--", never echoed', () => {
+    for (const bad of ['\u202e\u0007XYZ', '99:99']) {
+      const t = only(makeResult({ departureTime: DEP, arrivalTime: bad }));
+      assert.equal(t.arriveHHMM, '--:--', bad);
+      assert.doesNotMatch(formatTrainLine(t), /XYZ|\u202e|99:99/);
+    }
+    const obj = makeResult({ departureTime: DEP });
+    (obj.result.travels[0] as { arrivalTime: unknown }).arrivalTime = 12;
+    assert.equal(only(obj).arriveHHMM, '--:--');
   });
 
   it('a non-numeric delay is treated as on time', () => {

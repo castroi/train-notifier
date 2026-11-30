@@ -115,6 +115,9 @@ export function extractTrains(
     const pos = firstTrain.trainPosition;
     const delayMin = safeDelay(pos?.calcDiffMinutes);
     const departMs = new Date(travel.departureTime).getTime();
+    // No usable departure time → we cannot tell when (or on which day) the
+    // train leaves, so it is dropped rather than shown as "--:--" forever.
+    if (!Number.isFinite(departMs)) continue;
 
     // Locate the boarding station and the train's current position on the route.
     // Routes are acyclic, so first-occurrence `indexOf` uniquely orders the stops.

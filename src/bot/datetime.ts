@@ -112,9 +112,12 @@ export function resolveDate(token: string, now: Date): DateSlot | null {
     const today = jerusalemYMD(now);
     let y = m[3] ? Number(m[3]) : today.y;
     if (!m[3] && (mon < today.m || (mon === today.m && d < today.d))) y += 1;
-    // Reject impossible calendar dates (31/2 would otherwise roll into March)
-    // and years outside the timetable's range (Date.UTC maps 0–99 to 19xx).
+    // Years outside the timetable's range are rejected (Date.UTC maps 0–99 to
+    // 19xx). 29/2 in a non-leap year means the next day, 1 March; any other
+    // impossible date (31/2, 31/4) is rejected rather than rolled into the
+    // next month.
     if (y < MIN_YEAR || y > MAX_YEAR) return null;
+    if (mon === 2 && d === 29 && daysInMonth(y, 2) === 28) return { kind: 'date', y, m: 3, d: 1 };
     if (mon < 1 || mon > 12 || d < 1 || d > daysInMonth(y, mon)) return null;
     return { kind: 'date', y, m: mon, d };
   }

@@ -194,6 +194,27 @@ export function wizardNoRoute(): string {
 }
 
 /**
+ * "Today 22 Jun" for the current Jerusalem day, else e.g. "Tue 23 Jun". The
+ * year is added when it is not the current one ("Fri 1 Jan 2027"), so a date
+ * that rolled to next year is visible as such.
+ */
+function dayLabel(when: Date, now: Date): string {
+  const dayMon = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Jerusalem',
+    day: 'numeric',
+    month: 'short',
+  }).format(when); // "22 Jun"
+  if (jerusalemDateStr(when) === jerusalemDateStr(now)) return `Today ${dayMon}`;
+  const weekday = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Jerusalem',
+    weekday: 'short',
+  }).format(when);
+  const year = jerusalemDateStr(when).slice(0, 4);
+  const yearPart = year === jerusalemDateStr(now).slice(0, 4) ? '' : ` ${year}`;
+  return `${weekday} ${dayMon}${yearPart}`;
+}
+
+/**
  * Resolved-datetime header for a wizard result (§8.2):
  *   now / day-only → "<label> · Today 22 Jun:" or "<label> · Tue 23 Jun:"
  *   with time      → "<label> · Tue 23 Jun, 17:00:"
@@ -201,15 +222,7 @@ export function wizardNoRoute(): string {
  * weekday (so tomorrow renders "Tue 23 Jun", per the spec examples).
  */
 export function wizardHeader(label: string, when: Date, now: Date, showTime: boolean): string {
-  const dayMon = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Jerusalem',
-    day: 'numeric',
-    month: 'short',
-  }).format(when); // "22 Jun"
-  const dayPart =
-    jerusalemDateStr(when) === jerusalemDateStr(now)
-      ? `Today ${dayMon}`
-      : `${new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jerusalem', weekday: 'short' }).format(when)} ${dayMon}`;
+  const dayPart = dayLabel(when, now);
   const timePart = showTime
     ? `, ${new Intl.DateTimeFormat('en-GB', {
         timeZone: 'Asia/Jerusalem',
